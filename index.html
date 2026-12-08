@@ -425,8 +425,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .live-sidebar { padding: 14px; }
 .live-list-header { justify-content: space-between; gap: 8px; margin-bottom: 9px; }
-.live-list-header label { width: 100%; display: flex; align-items: center; gap: 9px; color: var(--soft); font-size: .85rem; }
-.live-list-header select, .live-pagination button {
+.live-pagination button {
   min-height: 36px;
   border-radius: 7px;
   border: 1px solid var(--border);
@@ -435,7 +434,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   background: #0c1622;
   font: inherit;
 }
-.live-list-header select { flex: 1; min-width: 0; }
 .live-list-count, .live-chat-project, .live-relation, .live-scope { color: var(--dim); font-size: .83rem; }
 .live-chat-list {
   display: grid;
@@ -511,14 +509,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .live-star[data-model="Astra"] { width: 19px; height: 19px; }
 .live-star svg { width: 100%; height: 100%; overflow: visible; }
-.live-main[data-motion="active"] .live-agent[data-status="running"] .live-star::after {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  animation: live-pulse 2.6s ease-out infinite;
-}
 @keyframes live-pulse {
   0%, 12% { opacity: .8; transform: scale(.55); }
   70%, 100% { opacity: 0; transform: scale(1.9); }
@@ -535,10 +525,176 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-inspector dt { color: var(--dim); font-size: .78rem; margin-bottom: 3px; }
 .live-inspector dd { margin: 0; font-size: .88rem; overflow-wrap: anywhere; }
 .live-main .live-scope { margin-top: 13px; max-width: 105ch; }
+.live-filters, .live-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 14px; margin-block: 10px 13px; }
+.live-filters label { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: .88rem; }
+.live-filters select {
+  min-height: 36px;
+  max-width: min(240px, 56vw);
+  padding-inline: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: #0c1622;
+  font: inherit;
+}
+.live-filters .live-inspect-toggle { margin-left: auto; }
+.live-navigation .live-pagination { margin: 0 0 0 auto; }
+.live-sky-wall {
+  display: grid;
+  grid-template-columns: minmax(0, 2.12fr) minmax(0, 1fr);
+  gap: 13px;
+}
+.live-sky-focus, .live-sky-mini {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #4d6e88;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 0 94%, #0d303a 0, transparent 58%),
+    radial-gradient(ellipse at 94% 78%, #231830 0, transparent 55%), #09111b;
+}
+.live-sky-focus { border-color: #79c8c8; box-shadow: 0 0 24px #4fedd316; }
+.live-sky-focus .live-detail-header { border: 0; padding-bottom: 5px; }
+.live-sky-focus .live-detail-header h3 { font-size: clamp(24px, 3.2vw, 36px); }
+.live-sky-wall.is-solo .live-sky-focus { grid-column: 1 / -1; }
+.live-space-viewport { max-height: min(525px, 64vh); overflow: auto; scrollbar-color: #435d73 transparent; }
+.live-sky-focus #live-focus-selection { padding: 8px 15px 11px; border-top: 1px solid #294357; }
+.live-space-viewport:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.live-space-stage {
+  min-width: var(--diagram-width);
+  position: relative;
+  height: var(--diagram-height);
+}
+.live-sky-backdrop, .live-space-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.live-sky-backdrop { z-index: -1; }
+.live-space-lines { overflow: visible; }
+.live-space-link {
+  fill: none;
+  stroke: var(--branch-tone, #66869f);
+  opacity: .69;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.live-space-link.is-running { opacity: .95; stroke-width: 2; }
+.live-space-flow {
+  fill: none;
+  opacity: 0;
+  stroke: color-mix(in srgb, var(--branch-tone, #66869f) 38%, white);
+  stroke-width: 2.4;
+  stroke-dasharray: .21 .79;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.live-main[data-motion="active"] .live-space-flow.is-visible { animation: live-branch-flow 2.5s linear infinite; }
+@keyframes live-branch-flow {
+  0% { stroke-dashoffset: .25; opacity: 0; }
+  20%, 77% { opacity: .86; }
+  100% { stroke-dashoffset: -.8; opacity: 0; }
+}
+.live-space-node, .live-space-fold {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+.live-space-node {
+  width: max-content;
+  max-width: min(var(--label-space), calc(100% - var(--x) + 12px));
+  transform: translate(-20px, -50%);
+  padding: 0 3px 0 0;
+  gap: 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+}
+.live-space-node .live-star {
+  align-self: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  --glow: 7px;
+}
+.live-space-node .live-star[data-model="Astra"] svg { transform: scale(1.15); }
+.live-space-node:is(:hover, [aria-pressed="true"]) .live-star::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.live-main[data-motion="active"] .live-space-node.is-visible[data-status="running"] .live-star::after {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  animation: live-pulse 2.6s ease-out infinite;
+}
+.live-space-node:focus-visible { z-index: 2; }
+.live-space-label { min-width: 0; text-shadow: 0 1px 4px #070d16, 0 0 8px #070d16; }
+.live-space-label strong, .live-space-label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-space-label strong { font-size: .88rem; }
+.live-space-label small { color: var(--soft); font-size: .73rem; margin-top: 2px; }
+.live-space-label .live-status { font-size: .71rem; }
+.live-space-fold {
+  min-height: 32px;
+  max-width: min(var(--label-space), calc(100% - var(--x) + 12px));
+  transform: translate(-12px, -50%);
+  border: 1px solid #587385;
+  border-radius: 20px;
+  padding: 3px 9px;
+  background: #101d2a;
+  color: var(--soft);
+  font-size: .78rem;
+}
+.live-space-fold:hover { background: #193445; color: var(--text); }
+.live-side-skies, .live-other-skies { display: grid; gap: 12px; }
+.live-side-skies { grid-auto-rows: 1fr; }
+.live-side-skies.is-busy { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.live-other-skies {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.live-sky-mini {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 185px;
+  padding: 12px 13px 4px;
+  text-align: left;
+}
+.live-sky-mini:hover { border-color: var(--mint); background-color: #0e1d2a; }
+.live-mini-title, .live-mini-details { max-width: 100%; display: block; overflow-wrap: anywhere; }
+.live-mini-title { font-size: clamp(.91rem, 1.35vw, 1.25rem); letter-spacing: -.02em; }
+.live-mini-details { color: var(--soft); font-size: .77rem; }
+.live-mini-details .live-status { display: block; margin: 3px 0; }
+.live-mini-map { height: 82px; width: 100%; flex: 1 0 auto; min-height: 0; margin-block: 3px; }
+.live-sky-wall .live-empty { padding-inline: 16px; }
+@media (max-width: 1050px) {
+  .live-side-skies.is-busy { grid-template-columns: minmax(0, 1fr); }
+  .live-side-skies.is-busy .live-sky-mini { min-height: 128px; }
+  .live-side-skies.is-busy .live-mini-map { max-height: 52px; }
+  .live-other-skies { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 760px) {
   .live-layout { grid-template-columns: minmax(0, 1fr); }
   .live-chat-list { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: min(250px, 34vh); }
   .live-agent .live-status { max-width: 10ch; overflow-wrap: anywhere; }
+  .live-sky-wall { grid-template-columns: minmax(0, 1fr); }
+  .live-side-skies, .live-side-skies.is-busy, .live-other-skies { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .live-sky-mini { min-height: 135px; }
+  .live-mini-map { max-height: 74px; }
+  .live-space-stage { min-width: var(--compact-width); }
+  .live-space-node, .live-space-fold { max-width: min(var(--compact-label), calc(100% - var(--x) + 12px)); }
 }
 @media (max-width: 460px) {
   .live-inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -617,19 +773,30 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <p class="live-connection" id="live-connection" role="status" data-state="connecting">Connecting</p>
     </header>
     <p class="live-notice" id="live-notice" hidden></p>
-    <div class="live-layout">
+    <div class="live-filters">
+      <label>Project <select id="live-project"><option value="all">All projects</option></select></label>
+      <p id="live-list-count" class="live-list-count"></p>
+      <button type="button" class="motion live-inspect-toggle" id="live-inspect-toggle" aria-pressed="false" aria-controls="live-inspect">Inspect</button>
+    </div>
+    <section class="live-sky-wall" id="live-sky-wall" aria-label="Live chat constellations">
+      <article class="live-sky-focus" aria-labelledby="live-focus-title">
+        <header class="live-detail-header">
+          <p class="live-project-name" id="live-focus-project"></p>
+          <h3 id="live-focus-title">Waiting for chats</h3>
+          <p class="live-detail-summary" id="live-focus-summary"></p>
+        </header>
+        <div id="live-space-viewport" class="live-space-viewport" tabindex="0" role="region" aria-label="Selected chat diagram"></div>
+        <p id="live-focus-selection" class="live-detail-summary" hidden></p>
+      </article>
+      <div class="live-side-skies" id="live-side-skies" aria-label="Other chats"></div>
+      <div class="live-other-skies" id="live-other-skies" aria-label="More chats" hidden></div>
+    </section>
+    <div class="live-layout" id="live-inspect" hidden>
       <section class="live-sidebar" aria-labelledby="live-chats-heading">
         <header class="live-list-header">
           <h3 id="live-chats-heading">Chats</h3>
-          <label>Project <select id="live-project"><option value="all">All projects</option></select></label>
-          <p id="live-list-count" class="live-list-count"></p>
         </header>
         <div class="live-chat-list" id="live-chat-list"></div>
-        <nav class="live-pagination" id="live-pagination" aria-label="Chat pages" hidden>
-          <button type="button" id="live-prev">Previous</button>
-          <span id="live-page"></span>
-          <button type="button" id="live-next">Next</button>
-        </nav>
       </section>
       <section class="live-constellation" id="live-detail" aria-labelledby="live-detail-title">
         <header class="live-detail-header">
@@ -640,6 +807,13 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         <div class="live-branches" id="live-branches"></div>
         <dl class="live-inspector" id="live-inspector" aria-label="Selected agent details" hidden></dl>
       </section>
+    </div>
+    <div class="live-navigation">
+      <nav class="live-pagination" id="live-pagination" aria-label="Chat pages" hidden>
+        <button type="button" id="live-prev">Previous</button>
+        <span id="live-page"></span>
+        <button type="button" id="live-next">Next</button>
+      </nav>
     </div>
     <p class="live-scope" id="live-scope" hidden></p>
   </main>
@@ -1155,7 +1329,7 @@ renderMotion();
   const pollInterval = 4000;
   const requestTimeout = 5000;
   const staleAfter = 9500;
-  const pageSize = 8;
+  const pageSize = 12;
   const timeFormat = new Intl.DateTimeFormat('en-GB', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Jakarta',
   });
@@ -1172,6 +1346,14 @@ renderMotion();
     stale: ['Stale', 'The last observation is out of date. Starbranch will retry automatically.'],
     paused: ['Paused', ''],
   };
+  const terminal = new Set(['completed', 'interrupted', 'failed']);
+  const svgNamespace = 'http://www.w3.org/2000/svg';
+  const skyWall = get('live-sky-wall');
+  const diagram = get('live-space-viewport');
+  const folds = new Map();
+  const visibleMotion = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) target.classList.toggle('is-visible', isIntersecting);
+  });
 
   let live = false;
   let liveMotion = true;
@@ -1188,6 +1370,7 @@ renderMotion();
   let pollTimer;
   let staleTimer;
   let activeRequest;
+  let inspecting = false;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -1269,7 +1452,20 @@ renderMotion();
     const main = roots.find(node => node.parentId === null) ?? roots[0];
     const title = typeof chat.title === 'string' && chat.title.trim() ? chat.title : 'Untitled chat';
     const project = typeof chat.project === 'string' && chat.project.trim() ? chat.project : null;
-    return { ...chat, title, project, nodes, parents, children, roots, main };
+    const branchInfo = new Map();
+    function summarize(node) {
+      const branch = { size: 1, active: node.status === 'running', finished: terminal.has(node.status) };
+      for (const child of children.get(node.id) ?? []) {
+        const sub = summarize(child);
+        branch.size += sub.size;
+        branch.active ||= sub.active;
+        branch.finished &&= sub.finished;
+      }
+      branchInfo.set(node.id, branch);
+      return branch;
+    }
+    for (const root of roots) summarize(root);
+    return { ...chat, title, project, nodes, parents, children, roots, main, branchInfo };
   }
 
   function updateProjectOptions() {
@@ -1290,6 +1486,10 @@ renderMotion();
     for (const button of branches.querySelectorAll('.live-agent')) {
       button.setAttribute('aria-pressed', button.dataset.agentId === id);
     }
+    for (const button of diagram.querySelectorAll('.live-space-node')) {
+      button.setAttribute('aria-pressed', button.dataset.agentId === id);
+    }
+    renderFocusSelection(chat);
     renderInspector(chat);
   }
 
@@ -1320,10 +1520,14 @@ renderMotion();
     }
   }
 
+  function modelFamily(model) {
+    return typeof model === 'string' ? Object.keys(models).find(name =>
+      new RegExp('(?:^|-)' + name + '(?:$|[-.])', 'i').test(model)) : null;
+  }
+
   function modelStar(model) {
     const star = element('span', 'live-star');
-    const family = typeof model === 'string' ? Object.keys(models).find(name =>
-      new RegExp('(?:^|-)' + name + '(?:$|[-.])', 'i').test(model)) : null;
+    const family = modelFamily(model);
     if (family) {
       star.dataset.model = family;
       star.style.setProperty('--model-tone', 'var(--' + models[family] + ')');
@@ -1344,6 +1548,325 @@ renderMotion();
     }
     star.append(svg);
     return star;
+  }
+
+  function svgElement(tag, attributes = {}) {
+    const item = document.createElementNS(svgNamespace, tag);
+    for (const [key, value] of Object.entries(attributes)) item.setAttribute(key, value);
+    return item;
+  }
+
+  function drawBackdrop() {
+    const backdrop = svgElement('svg', {
+      class: 'live-sky-backdrop', 'aria-hidden': 'true', viewBox: '0 0 1000 550', preserveAspectRatio: 'none',
+    });
+    backdrop.append(svgElement('use', { href: '#live-starlight' }));
+    return backdrop;
+  }
+
+  function modelTone(node) {
+    const family = modelFamily(node?.model);
+    return family ? 'var(--' + models[family] + ')' : '';
+  }
+
+  function foldKey(id, kind) {
+    return JSON.stringify([id, kind]);
+  }
+
+  function planGraph(chat, maximum, opened, pin, preview = false) {
+    const include = new Set();
+    function reserve(id) {
+      while (chat.nodes.has(id) && !include.has(id)) {
+        include.add(id);
+        id = chat.parents.get(id);
+      }
+    }
+    reserve(chat.main?.id);
+    reserve(pin);
+    for (const node of chat.nodes.values()) {
+      if (node.status === 'running') reserve(node.id);
+      if (preview && include.size >= maximum) break;
+    }
+    if (preview) {
+      for (const child of (chat.children.get(chat.main?.id) ?? []).slice(0, 2)) {
+        if (include.size < maximum) reserve(child.id);
+      }
+    }
+    let free = Math.max(0, maximum - include.size);
+    const root = { children: [] };
+    const queue = [{ item: root, finished: false, extra: false }];
+    const shown = new Set();
+    for (let index = 0; index < queue.length; index++) {
+      const { item, finished, extra } = queue[index];
+      const id = item.node?.id ?? null;
+      const children = [...(id === null ? chat.roots : chat.children.get(id) ?? [])];
+      children.sort((a, b) => Number(chat.branchInfo.get(b.id).active) - Number(chat.branchInfo.get(a.id).active));
+      const openFinished = opened?.has(foldKey(id, 'finished'));
+      const openExtra = opened?.has(foldKey(id, 'extra'));
+      const revealed = [];
+      let settled = 0;
+      let deferred = 0;
+      for (const child of children) {
+        const sub = chat.branchInfo.get(child.id);
+        const required = include.has(child.id);
+        const revealFinished = sub.finished && (finished || openFinished);
+        const revealExtra = !sub.finished && (extra || openExtra);
+        if (sub.finished && !finished && (!required || openFinished)) settled += sub.size;
+        if (!required && !sub.finished && !extra && (openExtra || free === 0)) deferred += sub.size;
+        if (!required && !revealFinished && !revealExtra) {
+          if (sub.finished || free === 0) continue;
+          free -= 1;
+        }
+        const branch = { node: child, active: sub.active, children: [] };
+        if (required || (!revealFinished && !revealExtra)) item.children.push(branch);
+        else revealed.push(branch);
+        shown.add(child.id);
+        queue.push({ item: branch, finished: revealFinished, extra: revealExtra });
+      }
+      if (settled) item.children.push({
+        fold: { id, kind: 'finished', count: settled, expanded: Boolean(openFinished) }, children: [],
+      });
+      if (deferred) item.children.push({
+        fold: { id, kind: 'extra', count: deferred, expanded: Boolean(openExtra) }, children: [],
+      });
+      item.children.push(...revealed);
+    }
+    return { root, shown };
+  }
+
+  function layoutGraph(root) {
+    const items = [];
+    let leaves = 0;
+    let maxDepth = 0;
+    function place(item, depth, parent) {
+      item.depth = depth;
+      item.parent = parent;
+      maxDepth = Math.max(maxDepth, depth);
+      items.push(item);
+      for (const child of item.children) place(child, depth + 1, item);
+      item.row = item.children.length
+        ? (item.children[0].row + item.children.at(-1).row) / 2
+        : leaves++;
+    }
+    for (const item of root.children) place(item, 0, null);
+    const width = Math.max(520, 190 + maxDepth * 190);
+    const height = Math.max(420, 74 * leaves + 72);
+    const left = Math.min(91, width * .11);
+    const right = Math.min(157, width * .18);
+    const lane = maxDepth ? (width - left - right) / maxDepth : width;
+    for (const item of items) {
+      item.x = maxDepth ? (left + lane * item.depth) / width : .39;
+      item.y = (36 + (height - 72) * (item.row + .5) / leaves) / height;
+    }
+    const compact = Math.max(350, 120 + maxDepth * 146);
+    const labelWidth = Math.min(183, lane - 8);
+    const compactLabel = Math.min(131, lane * compact / width - 8);
+    return { items, width, height, compact, labelWidth, compactLabel };
+  }
+
+  function makeLink(item, width, height, flow = false) {
+    const d = edgePath(
+      [item.parent.x * 100, item.parent.y * 100],
+      [item.x * 100, item.y * 100],
+      width, height,
+    );
+    const className = flow ? 'live-space-flow' : 'live-space-link' + (item.active ? ' is-running' : '');
+    const path = svgElement('path', { d, class: className, pathLength: 1 });
+    const tone = modelTone(item.node);
+    if (tone) path.style.setProperty('--branch-tone', tone);
+    return path;
+  }
+
+  function renderFocusSelection(chat) {
+    const node = chat?.nodes.get(nodeId);
+    const selection = get('live-focus-selection');
+    selection.hidden = !node;
+    selection.replaceChildren();
+    if (!node) return;
+    selection.append(
+      element('strong', '', node.label || 'Unnamed agent'),
+      statusLabel(node.status),
+      element('span', '', [node.model, node.effort].filter(Boolean).join(' · ') || 'Model unknown'),
+    );
+  }
+
+  function locationStyle(item, control) {
+    control.style.setProperty('--x', item.x * 100 + '%');
+    control.style.setProperty('--y', item.y * 100 + '%');
+  }
+
+  function makeGraphNode(item) {
+    const node = item.node;
+    const control = element('button', 'live-space-node');
+    control.type = 'button';
+    control.dataset.agentId = node.id;
+    control.dataset.status = statusKey(node.status);
+    control.setAttribute('aria-pressed', node.id === nodeId);
+    const label = element('span', 'live-space-label');
+    label.append(
+      element('strong', '', node.label || 'Unnamed agent'),
+      statusLabel(node.status),
+    );
+    const spoken = [node.label || 'Unnamed agent', node.model, node.effort, statuses.get(statusKey(node.status))].filter(Boolean);
+    control.setAttribute('aria-label', spoken.join(', '));
+    control.title = spoken.join(' · ');
+    control.append(modelStar(node.model), label);
+    control.addEventListener('click', () => selectAgent(node.id));
+    if (node.status === 'running') visibleMotion.observe(control);
+    return control;
+  }
+
+  function makeFold(chat, item, opened) {
+    const { id, kind, count, expanded } = item.fold;
+    const label = kind === 'finished' ? textCount(count, 'finished agent') : textCount(count, 'more agent');
+    const button = element('button', 'live-space-fold', expanded ? 'Fold ' + label : '+ ' + label);
+    const key = foldKey(id, kind);
+    button.type = 'button';
+    button.dataset.fold = key;
+    button.setAttribute('aria-expanded', expanded);
+    button.addEventListener('click', () => {
+      if (expanded) {
+        opened.delete(key);
+        if (!planGraph(chat, 12, opened, null).shown.has(nodeId)) selectAgent(id ?? chat.main?.id);
+      } else {
+        opened.add(key);
+      }
+      renderDiagram(chat, key);
+    });
+    return button;
+  }
+
+  function renderDiagram(chat, changedFold) {
+    const sameChat = diagram.dataset.chatId === chat?.id;
+    const hovered = document.activeElement;
+    const left = sameChat ? diagram.scrollLeft : 0;
+    const top = sameChat ? diagram.scrollTop : 0;
+    diagram.dataset.chatId = chat?.id ?? '';
+    visibleMotion.disconnect();
+    diagram.replaceChildren();
+    if (!chat?.main) {
+      const message = chat ? 'No agents observed for this chat.'
+        : lastObservation ? 'No chats observed.' : 'Waiting for the local collector.';
+      diagram.append(element('p', 'live-empty', message));
+      renderFocusSelection(chat);
+      return;
+    }
+    if (!folds.has(chat.id)) folds.set(chat.id, new Set());
+    const opened = folds.get(chat.id);
+    const { root, shown } = planGraph(chat, 12, opened, nodeId);
+    if (!shown.has(nodeId)) {
+      nodeId = chat.main.id;
+      renderInspector(chat);
+    }
+    const { items, width, height, compact, labelWidth, compactLabel } = layoutGraph(root);
+    const stage = element('div', 'live-space-stage');
+    stage.style.setProperty('--diagram-width', width + 'px');
+    stage.style.setProperty('--compact-width', compact + 'px');
+    stage.style.setProperty('--diagram-height', height + 'px');
+    stage.style.setProperty('--label-space', labelWidth + 'px');
+    stage.style.setProperty('--compact-label', compactLabel + 'px');
+    const lines = svgElement('svg', {
+      viewBox: '0 0 ' + width + ' ' + height, preserveAspectRatio: 'none',
+      class: 'live-space-lines', 'aria-hidden': 'true',
+    });
+    stage.append(drawBackdrop(), lines);
+    let refocus;
+    for (const item of items) {
+      if (item.parent) {
+        lines.append(makeLink(item, width, height));
+        if (item.active) {
+          const flow = makeLink(item, width, height, true);
+          lines.append(flow);
+          visibleMotion.observe(flow);
+        }
+      }
+      const control = item.node ? makeGraphNode(item) : makeFold(chat, item, opened);
+      locationStyle(item, control);
+      if ((hovered?.dataset.agentId && hovered.dataset.agentId === control.dataset.agentId) ||
+          ((changedFold || hovered?.dataset.fold) && (changedFold || hovered.dataset.fold) === control.dataset.fold)) {
+        refocus = control;
+      }
+      stage.append(control);
+    }
+    diagram.append(stage);
+    diagram.scrollLeft = left;
+    diagram.scrollTop = top;
+    if (!sameChat && height > diagram.clientHeight) {
+      const selected = items.find(item => item.node?.status === 'running') ?? items.find(item => item.node?.id === nodeId);
+      if (selected) diagram.scrollTop = Math.max(0, selected.y * height - diagram.clientHeight / 2);
+    }
+    if (refocus) {
+      refocus.focus({ preventScroll: true });
+      if (changedFold) refocus.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    renderFocusSelection(chat);
+  }
+
+  function previewChat(chat) {
+    const button = element('button', 'live-sky-mini');
+    button.type = 'button';
+    button.dataset.liveChatId = chat.id;
+    button.append(drawBackdrop());
+    const labels = element('span');
+    const details = element('span', 'live-mini-details');
+    details.append(
+      element('span', '', projectName(chat.project)),
+      statusLabel(chat.status),
+      element('span', '', relationshipSummary(...(chat.main ? agentCounts(chat, chat.main) : [0, 0]))),
+    );
+    labels.append(element('strong', 'live-mini-title', chat.title), details);
+    const map = svgElement('svg', { class: 'live-mini-map', 'aria-hidden': 'true', viewBox: '-8 0 236 86' });
+    const { root } = planGraph(chat, 8, null, null, true);
+    const { items } = layoutGraph(root);
+    for (const item of items) {
+      if (item.parent) map.append(makeLink(item, 220, 86));
+    }
+    for (const item of items) {
+      const x = item.x * 220;
+      const y = item.y * 86;
+      if (item.fold) {
+        map.append(svgElement('circle', { cx: x, cy: y, r: 2.6, fill: '#93adbd' }));
+        continue;
+      }
+      const star = svgElement('use', {
+        href: '#four-point-star', transform: 'translate(' + x + ' ' + y + ') scale(.23)',
+      });
+      star.style.fill = modelTone(item.node) || '#b9cbdf';
+      map.append(star);
+    }
+    button.append(labels, map);
+    button.addEventListener('click', () => {
+      chatId = chat.id;
+      nodeId = chat.main?.id ?? null;
+      renderChats();
+      diagram.focus({ preventScroll: true });
+    });
+    return button;
+  }
+
+  function renderSky(selection, visible) {
+    if (inspecting) return;
+    const side = get('live-side-skies');
+    const others = get('live-other-skies');
+    get('live-focus-title').textContent = selection?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
+    get('live-focus-project').textContent = selection ? projectName(selection.project) : '';
+    const summary = get('live-focus-summary');
+    summary.replaceChildren();
+    if (selection) {
+      summary.append(
+        statusLabel(selection.status),
+        document.createTextNode(relationshipSummary(...(selection.main ? agentCounts(selection, selection.main) : [0, 0]))),
+      );
+    }
+    renderDiagram(selection);
+    const remaining = visible.filter(chat => chat.id !== selection?.id);
+    const sideCount = remaining.length > 2 ? 4 : 2;
+    side.replaceChildren(...remaining.slice(0, sideCount).map(previewChat));
+    others.replaceChildren(...remaining.slice(sideCount).map(previewChat));
+    side.hidden = remaining.length === 0;
+    side.classList.toggle('is-busy', remaining.length > 2);
+    others.hidden = remaining.length <= sideCount;
+    skyWall.classList.toggle('is-solo', !remaining.length);
   }
 
   function renderTree(chat) {
@@ -1412,7 +1935,9 @@ renderMotion();
     const scroll = page === renderedPage && project === renderedProject ? list.scrollTop : 0;
     renderedPage = page;
     renderedProject = project;
-    if (selection?.id !== chatId) nodeId = null;
+    if (selection?.id !== chatId) {
+      nodeId = null;
+    }
     chatId = selection?.id ?? null;
     if (!selection?.nodes.has(nodeId)) nodeId = selection?.main?.id ?? null;
     list.replaceChildren();
@@ -1445,6 +1970,7 @@ renderMotion();
     get('live-prev').disabled = page === 0;
     get('live-next').disabled = page + 1 >= numPages;
     renderDetails(selection);
+    renderSky(selection, visible);
   }
 
   function renderLiveMotion() {
@@ -1594,6 +2120,13 @@ renderMotion();
     liveMotion = !liveMotion;
     renderLiveMotion();
   });
+  get('live-inspect-toggle').addEventListener('click', () => {
+    inspecting = !inspecting;
+    get('live-inspect-toggle').setAttribute('aria-pressed', inspecting);
+    get('live-inspect').hidden = !inspecting;
+    skyWall.hidden = inspecting;
+    renderChats();
+  });
   reducedMotion.addEventListener('change', renderLiveMotion);
   projectSelect.addEventListener('change', () => {
     page = 0;
@@ -1606,6 +2139,9 @@ renderMotion();
     if (document.hidden) stopPolling();
     else resumePolling();
   });
+  const sharedStars = svgElement('g', { id: 'live-starlight' });
+  sharedStars.innerHTML = starfield(692);
+  document.querySelector('.symbols defs').append(sharedStars);
   renderChats();
   switchView(true);
 })();
