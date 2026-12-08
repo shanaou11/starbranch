@@ -204,9 +204,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .node[data-status="Complete"] { --glow: 6px; filter: saturate(.72); }
 .node[aria-pressed="true"] { z-index: 2; }
 .star { width: var(--size); height: var(--size); pointer-events: none; overflow: visible; }
-.star .halo { fill: currentColor; opacity: .12; filter: blur(4px); }
-.star .shine { fill: currentColor; filter: drop-shadow(0 0 var(--glow, 9px) currentColor); }
-.star .nucleus { fill: #fff6ed; opacity: .92; }
+:is(.star, .live-star) .halo { fill: currentColor; opacity: .12; filter: blur(4px); }
+:is(.star, .live-star) .shine { fill: currentColor; filter: drop-shadow(0 0 var(--glow, 9px) currentColor); }
+:is(.star, .live-star) .nucleus { fill: #fff6ed; opacity: .92; }
 .node .ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: .27; }
 .node .selection-ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: 0; }
 .node:hover .selection-ring, .node[aria-pressed="true"] .selection-ring { opacity: .87; }
@@ -391,6 +391,160 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .timeline .mode { grid-column: 2; grid-row: 2; }
   .checkpoints { grid-column: 1 / -1; padding-left: 0; }
 }
+.view-switch { flex: 0 0 auto; }
+.live-motion { margin-left: auto; }
+.live-main h2, .live-main h3, .live-main p { margin: 0; overflow-wrap: anywhere; }
+.live-header, .live-list-header, .live-pagination { display: flex; flex-wrap: wrap; align-items: center; }
+.live-header { justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.live-header h2 { font-size: clamp(25px, 4vw, 38px); letter-spacing: -.045em; }
+.live-header .live-receipt { margin-top: 5px; color: var(--dim); font-size: .9rem; }
+.live-connection {
+  color: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-weight: 650;
+  font-size: .85rem;
+}
+.live-connection[data-state="connected"] { color: var(--mint); border-color: #477f79; }
+.live-connection:is([data-state="stale"], [data-state="disconnected"]) { color: var(--gold); border-color: #876b56; }
+.live-main .live-notice {
+  background: #302019;
+  color: #ffe4c9;
+  border: 1px solid #876b56;
+  border-radius: 10px;
+  padding: 9px 12px;
+  margin-bottom: 13px;
+}
+.live-layout { display: grid; grid-template-columns: minmax(215px, .8fr) minmax(0, 2.2fr); gap: 13px; align-items: start; }
+.live-sidebar, .live-constellation {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.live-sidebar { padding: 14px; }
+.live-list-header { justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+.live-list-header label { width: 100%; display: flex; align-items: center; gap: 9px; color: var(--soft); font-size: .85rem; }
+.live-list-header select, .live-pagination button {
+  min-height: 36px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  padding: 0 8px;
+  color: var(--text);
+  background: #0c1622;
+  font: inherit;
+}
+.live-list-header select { flex: 1; min-width: 0; }
+.live-list-count, .live-chat-project, .live-relation, .live-scope { color: var(--dim); font-size: .83rem; }
+.live-chat-list {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  max-height: min(540px, 59vh);
+  overflow: auto;
+  scrollbar-color: #435d73 transparent;
+}
+.live-chat-button {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 4px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px solid #2c4658;
+  border-radius: 8px;
+  background: #0b1723;
+}
+.live-chat-button span, .live-chat-button strong { max-width: 100%; overflow-wrap: anywhere; }
+.live-chat-button[aria-pressed="true"], .live-agent[aria-pressed="true"] { background: #152e3c; border-color: #5fa49f; }
+.live-chat-button:hover, .live-agent:hover, .live-pagination button:hover:not(:disabled) { background: #1a3040; }
+.live-pagination { justify-content: space-between; gap: 8px; margin-top: 12px; color: var(--soft); font-size: .83rem; }
+.live-pagination button:disabled { opacity: .5; cursor: default; }
+.live-constellation {
+  background: radial-gradient(ellipse at 8% 65%, #10262e, transparent 58%), radial-gradient(ellipse at 94% 43%, #211c38, transparent 55%), #09121d;
+}
+.live-detail-header { padding: 17px clamp(12px, 2vw, 23px); border-bottom: 1px solid var(--border); }
+.live-detail-header h3 { font-size: clamp(20px, 3vw, 31px); letter-spacing: -.025em; margin: 3px 0 7px; }
+.live-project-name { color: var(--mint); font-size: .86rem; font-weight: 650; }
+.live-detail-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 13px; color: var(--soft); font-size: .91rem; }
+.live-status { color: #ced8e5; font-size: .78rem; font-weight: 650; }
+.live-status[data-status="running"] { color: var(--mint); }
+.live-status[data-status="completed"] { color: #b4cdf1; }
+.live-status:is([data-status="awaiting"], [data-status="unconfirmed"], [data-status="interrupted"]) { color: var(--gold); }
+.live-status[data-status="failed"] { color: var(--rose); }
+.live-status::before { content: '○'; margin-inline-end: .32em; }
+.live-status[data-status="running"]::before { content: '●'; }
+.live-status[data-status="completed"]::before { content: '✓'; }
+.live-status:is([data-status="interrupted"], [data-status="failed"])::before { content: '×'; }
+.live-branches { max-height: min(420px, 47vh); overflow: auto; padding: 10px 14px; scrollbar-color: #435d73 transparent; }
+.live-main .live-empty { padding: 14px 4px; color: var(--soft); font-size: .93rem; }
+.live-tree { position: relative; margin: 0; padding: 0; list-style: none; }
+.live-tree li { --branch-indent: clamp(11px, 2vw, 23px); position: relative; }
+.live-tree .live-tree { margin-left: var(--branch-indent); border-left: 1px solid #476276; padding-left: 8px; }
+.live-tree .live-tree > li::before { content: ''; position: absolute; top: 19px; left: -9px; width: 8px; border-top: 1px solid #476276; }
+.live-agent {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 19px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  border: 1px solid #2a4253;
+  border-radius: 8px;
+  padding: 8px;
+  margin: 5px 0;
+  background: #0b1723;
+  text-align: left;
+}
+.live-agent:focus-visible, .live-chat-button:focus-visible { outline-offset: -2px; }
+.live-agent-name { min-width: 0; }
+.live-agent-name > * { display: block; overflow-wrap: anywhere; }
+.live-agent-name strong { font-size: .91rem; font-weight: 650; }
+.live-star {
+  --glow: 3px;
+  position: relative;
+  align-self: start;
+  width: 17px;
+  height: 17px;
+  color: var(--model-tone, #b9cbdf);
+}
+.live-star[data-model="Astra"] { width: 19px; height: 19px; }
+.live-star svg { width: 100%; height: 100%; overflow: visible; }
+.live-main[data-motion="active"] .live-agent[data-status="running"] .live-star::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  animation: live-pulse 2.6s ease-out infinite;
+}
+@keyframes live-pulse {
+  0%, 12% { opacity: .8; transform: scale(.55); }
+  70%, 100% { opacity: 0; transform: scale(1.9); }
+}
+.live-inspector {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 11px 16px;
+  border-top: 1px solid var(--border);
+  padding: 13px clamp(12px, 2vw, 23px) 18px;
+  margin: 0;
+  background: #0a141ec0;
+}
+.live-inspector dt { color: var(--dim); font-size: .78rem; margin-bottom: 3px; }
+.live-inspector dd { margin: 0; font-size: .88rem; overflow-wrap: anywhere; }
+.live-main .live-scope { margin-top: 13px; max-width: 105ch; }
+@media (max-width: 760px) {
+  .live-layout { grid-template-columns: minmax(0, 1fr); }
+  .live-chat-list { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: min(250px, 34vh); }
+  .live-agent .live-status { max-width: 10ch; overflow-wrap: anywhere; }
+}
+@media (max-width: 460px) {
+  .live-inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .live-tree .live-tree { padding-left: 5px; }
+  .live-tree .live-tree > li::before { left: -6px; width: 5px; }
+}
 @media (prefers-reduced-motion: reduce), (update: slow) {
   *, *::before, *::after { animation: none !important; }
 }
@@ -413,9 +567,14 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <svg viewBox="-25 -25 50 50" aria-hidden="true"><use href="#four-point-star" fill="currentColor"/></svg>
       <h1>Starbranch</h1>
     </div>
+    <div class="group view-switch" id="view-switch" role="group" aria-label="Starbranch data source" hidden>
+      <button type="button" id="live-view" aria-pressed="false">Live</button>
+      <button type="button" id="demo-view" aria-pressed="true">Demo</button>
+    </div>
     <div class="total" id="active-count">3 active chats</div>
-    <span class="demo">Demo</span>
-    <div class="toolbar">
+    <span class="demo" id="demo-badge">Demo</span>
+    <button type="button" class="motion live-motion" id="live-motion" aria-pressed="true" hidden>Motion on</button>
+    <div class="toolbar" id="demo-controls">
       <div class="group" role="group" aria-label="Chat view">
         <button type="button" id="focused" aria-pressed="true">Focused <span aria-hidden="true">·</span> 3</button>
         <button type="button" id="busy" aria-pressed="false">Busy <span aria-hidden="true">·</span> 12</button>
@@ -424,7 +583,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <button type="button" class="replay" id="restart" aria-label="Replay from the beginning"><span aria-hidden="true">↻</span>Replay</button>
     </div>
   </header>
-  <main>
+  <main id="demo-main">
     <section class="board" data-mode="focused" id="board" aria-label="Chat constellations"></section>
     <dl class="inspector" aria-label="Selected agent details">
       <div><dt>Assignment</dt><dd id="assignment"></dd></div>
@@ -448,6 +607,41 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <ol class="checkpoints" id="checkpoints" aria-label="Luna replay milestones"></ol>
     </section>
     <p class="sr-only" id="announcement" aria-live="polite"></p>
+  </main>
+  <main id="live-main" class="live-main" data-motion="off" hidden>
+    <header class="live-header">
+      <div>
+        <h2>Live chat wall</h2>
+        <p id="live-receipt" class="live-receipt"></p>
+      </div>
+      <p class="live-connection" id="live-connection" role="status" data-state="connecting">Connecting</p>
+    </header>
+    <p class="live-notice" id="live-notice" hidden></p>
+    <div class="live-layout">
+      <section class="live-sidebar" aria-labelledby="live-chats-heading">
+        <header class="live-list-header">
+          <h3 id="live-chats-heading">Chats</h3>
+          <label>Project <select id="live-project"><option value="all">All projects</option></select></label>
+          <p id="live-list-count" class="live-list-count"></p>
+        </header>
+        <div class="live-chat-list" id="live-chat-list"></div>
+        <nav class="live-pagination" id="live-pagination" aria-label="Chat pages" hidden>
+          <button type="button" id="live-prev">Previous</button>
+          <span id="live-page"></span>
+          <button type="button" id="live-next">Next</button>
+        </nav>
+      </section>
+      <section class="live-constellation" id="live-detail" aria-labelledby="live-detail-title">
+        <header class="live-detail-header">
+          <p class="live-project-name" id="live-detail-project"></p>
+          <h3 id="live-detail-title">Waiting for chats</h3>
+          <p class="live-detail-summary" id="live-detail-summary"></p>
+        </header>
+        <div class="live-branches" id="live-branches"></div>
+        <dl class="live-inspector" id="live-inspector" aria-label="Selected agent details" hidden></dl>
+      </section>
+    </div>
+    <p class="live-scope" id="live-scope" hidden></p>
   </main>
 </div>
 <script>
@@ -944,6 +1138,477 @@ updateBoard();
 renderTime();
 renderTransport();
 renderMotion();
+</script>
+<script>
+(() => {
+  'use strict';
+
+  const localHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
+  if (location.protocol !== 'http:' || !localHosts.has(location.hostname)) return;
+
+  const wall = get('live-main');
+  const list = get('live-chat-list');
+  const projectSelect = get('live-project');
+  const branches = get('live-branches');
+  const inspector = get('live-inspector');
+  const connection = get('live-connection');
+  const pollInterval = 4000;
+  const requestTimeout = 5000;
+  const staleAfter = 9500;
+  const pageSize = 8;
+  const timeFormat = new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Jakarta',
+  });
+  const statuses = new Map([
+    ['running', 'Running'], ['awaiting', 'Awaiting'], ['waiting', 'Awaiting'],
+    ['idle', 'Idle'], ['unknown', 'Unknown'], ['unconfirmed', 'In progress · unconfirmed'], ['completed', 'Completed'],
+    ['interrupted', 'Interrupted'], ['failed', 'Failed'],
+  ]);
+  const states = {
+    connecting: ['Connecting', 'Waiting for the local collector.'],
+    reconnecting: ['Refreshing', 'Refreshing the last observation.'],
+    connected: ['Connected', ''],
+    disconnected: ['Disconnected', 'The collector is unavailable. Starbranch will retry automatically.'],
+    stale: ['Stale', 'The last observation is out of date. Starbranch will retry automatically.'],
+    paused: ['Paused', ''],
+  };
+
+  let live = false;
+  let liveMotion = true;
+  let lastObservation = null;
+  let lastData = '';
+  let liveChats = [];
+  let chatId = null;
+  let nodeId = null;
+  let page = 0;
+  let renderedPage = -1;
+  let renderedProject = '';
+  let state = 'connecting';
+  let consecutiveFailures = 0;
+  let pollTimer;
+  let staleTimer;
+  let activeRequest;
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function projectName(project) {
+    return project ?? 'Projectless';
+  }
+
+  function projectKey(project) {
+    return project === null ? 'projectless' : 'project:' + project;
+  }
+
+  function showTime(value, fallback = 'Unknown') {
+    const time = typeof value === 'number' ? value : Date.parse(value);
+    return Number.isFinite(time) ? timeFormat.format(time) + ' WIB' : fallback;
+  }
+
+  function statusKey(status) {
+    return status === 'waiting' ? 'awaiting' : statuses.has(status) ? status : 'unknown';
+  }
+
+  function statusLabel(status) {
+    const key = statusKey(status);
+    const label = element('span', 'live-status', statuses.get(key));
+    label.dataset.status = key;
+    return label;
+  }
+
+  function agentCounts(chat, node) {
+    const children = chat.children.get(node.id) ?? [];
+    const grandchildren = children.reduce((total, child) => total + (chat.children.get(child.id)?.length ?? 0), 0);
+    return [children.length, grandchildren];
+  }
+
+  function relationshipSummary(direct, grandchildren) {
+    return textCount(direct, 'direct agent') + ' · ' + textCount(grandchildren, 'grandchild', 'grandchildren');
+  }
+
+  function indexChat(chat) {
+    const nodes = new Map();
+    for (const node of chat.nodes) {
+      if (node && typeof node.id === 'string' && node.id && !nodes.has(node.id)) nodes.set(node.id, node);
+    }
+    const parents = new Map();
+    for (const node of nodes.values()) {
+      if (node.parentId !== node.id && nodes.has(node.parentId)) parents.set(node.id, node.parentId);
+    }
+    // A missing parent or invalid cycle can arrive in an incomplete observation.
+    // Keep every observed agent reachable, and never invent an anonymous parent.
+    const visited = new Set();
+    for (const id of nodes.keys()) {
+      const path = new Set();
+      let cursor = id;
+      while (cursor !== undefined && !visited.has(cursor)) {
+        if (path.has(cursor)) {
+          parents.delete(cursor);
+          break;
+        }
+        path.add(cursor);
+        cursor = parents.get(cursor);
+      }
+      for (const seen of path) visited.add(seen);
+    }
+    const children = new Map();
+    const roots = [];
+    for (const node of nodes.values()) {
+      if (!parents.has(node.id)) {
+        roots.push(node);
+        continue;
+      }
+      const parent = parents.get(node.id);
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(node);
+    }
+    const main = roots.find(node => node.parentId === null) ?? roots[0];
+    const title = typeof chat.title === 'string' && chat.title.trim() ? chat.title : 'Untitled chat';
+    const project = typeof chat.project === 'string' && chat.project.trim() ? chat.project : null;
+    return { ...chat, title, project, nodes, parents, children, roots, main };
+  }
+
+  function updateProjectOptions() {
+    const previous = projectSelect.value;
+    const projects = [...new Set(liveChats.map(chat => chat.project))].sort((a, b) =>
+      projectName(a).localeCompare(projectName(b)));
+    const keys = ['all', ...projects.map(projectKey)];
+    const existing = [...projectSelect.options];
+    if (keys.length === existing.length && keys.every((key, index) => key === existing[index].value)) return;
+    projectSelect.replaceChildren(new Option('All projects', 'all'));
+    for (const project of projects) projectSelect.add(new Option(projectName(project), projectKey(project)));
+    if ([...projectSelect.options].some(option => option.value === previous)) projectSelect.value = previous;
+  }
+
+  function selectAgent(id) {
+    nodeId = id;
+    const chat = liveChats.find(item => item.id === chatId);
+    for (const button of branches.querySelectorAll('.live-agent')) {
+      button.setAttribute('aria-pressed', button.dataset.agentId === id);
+    }
+    renderInspector(chat);
+  }
+
+  function renderInspector(chat) {
+    const node = chat?.nodes.get(nodeId);
+    inspector.replaceChildren();
+    inspector.hidden = !node;
+    if (!node) return;
+    const parent = chat.nodes.get(chat.parents.get(node.id));
+    const fields = [
+      ['Agent', node.label || 'Unnamed agent'],
+      ['Agent ID', node.id],
+      ['Parent', parent?.label || parent?.id || (node.parentId ? 'Unconfirmed' : 'Root')],
+      ['Model', node.model || 'Unknown'],
+      ['Effort', node.effort || 'Unknown'],
+      ['Status', statusLabel(node.status)],
+      ['Started', showTime(node.startedAt)],
+      ['Completed', showTime(node.completedAt, 'No completion observed')],
+      ['Turn ID', node.turnId || 'Unknown'],
+      ['Delegation', relationshipSummary(...agentCounts(chat, node))],
+    ];
+    for (const [name, value] of fields) {
+      const field = element('div');
+      const detail = element('dd');
+      detail.append(value);
+      field.append(element('dt', '', name), detail);
+      inspector.append(field);
+    }
+  }
+
+  function modelStar(model) {
+    const star = element('span', 'live-star');
+    const family = typeof model === 'string' ? Object.keys(models).find(name =>
+      new RegExp('(?:^|-)' + name + '(?:$|[-.])', 'i').test(model)) : null;
+    if (family) {
+      star.dataset.model = family;
+      star.style.setProperty('--model-tone', 'var(--' + models[family] + ')');
+    }
+    star.setAttribute('aria-hidden', 'true');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '-28 -28 56 56');
+    const halo = document.createElementNS(svg.namespaceURI, 'circle');
+    halo.setAttribute('class', 'halo');
+    halo.setAttribute('r', '17');
+    svg.append(halo);
+    for (const part of ['shine', 'nucleus']) {
+      const glyph = document.createElementNS(svg.namespaceURI, 'use');
+      glyph.setAttribute('class', part);
+      glyph.setAttribute('href', '#four-point-star');
+      if (part === 'nucleus') glyph.setAttribute('transform', 'scale(.57)');
+      svg.append(glyph);
+    }
+    star.append(svg);
+    return star;
+  }
+
+  function renderTree(chat) {
+    const tree = element('ul', 'live-tree');
+    const pending = [{ nodes: chat.roots, list: tree, depth: 0 }];
+    while (pending.length) {
+      const group = pending.pop();
+      for (const node of group.nodes) {
+        const item = element('li');
+        const button = element('button', 'live-agent');
+        const name = element('span', 'live-agent-name');
+        const parent = chat.nodes.get(chat.parents.get(node.id));
+        const relation = parent ? 'From ' + (parent.label || parent.id)
+          : node === chat.main && !node.parentId ? 'Main chat' : 'Parent unconfirmed';
+        const metadata = [relation, node.model, node.effort].filter(Boolean).join(' · ');
+        name.append(element('strong', '', node.label || 'Unnamed agent'), element('small', 'live-relation', metadata));
+        button.type = 'button';
+        button.dataset.agentId = node.id;
+        button.dataset.status = statusKey(node.status);
+        button.setAttribute('aria-pressed', node.id === nodeId);
+        button.append(modelStar(node.model), name, statusLabel(node.status));
+        button.addEventListener('click', () => selectAgent(node.id));
+        item.append(button);
+        group.list.append(item);
+        if (chat.children.has(node.id)) {
+          // Deep trees retain their explicit parent labels and stop gaining indentation.
+          const childList = group.depth < 6 ? element('ul', 'live-tree') : group.list;
+          if (childList !== group.list) item.append(childList);
+          pending.push({ nodes: chat.children.get(node.id), list: childList, depth: group.depth + 1 });
+        }
+      }
+    }
+    return tree;
+  }
+
+  function renderDetails(chat) {
+    const focusId = document.activeElement?.dataset.agentId;
+    const scroll = branches.scrollTop;
+    const sameChat = branches.dataset.chatId === chat?.id;
+    branches.dataset.chatId = chat?.id ?? '';
+    get('live-detail-project').textContent = chat ? projectName(chat.project) : '';
+    get('live-detail-title').textContent = chat?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
+    get('live-detail-summary').replaceChildren();
+    branches.replaceChildren();
+    if (chat) {
+      const counts = chat.main ? relationshipSummary(...agentCounts(chat, chat.main)) : relationshipSummary(0, 0);
+      get('live-detail-summary').append(statusLabel(chat.status), document.createTextNode(counts));
+      branches.append(chat.nodes.size ? renderTree(chat) : element('p', 'live-empty', 'No agents have been observed for this chat.'));
+    }
+    renderInspector(chat);
+    if (sameChat) {
+      const focused = [...branches.querySelectorAll('.live-agent')].find(button => button.dataset.agentId === focusId);
+      focused?.focus({ preventScroll: true });
+      branches.scrollTop = scroll;
+    }
+  }
+
+  function renderChats() {
+    const focusedChatId = document.activeElement?.dataset.liveChatId;
+    const project = projectSelect.value;
+    const filtered = liveChats.filter(chat => project === 'all' || projectKey(chat.project) === project);
+    const numPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    page = Math.min(page, numPages - 1);
+    const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
+    const selection = visible.find(chat => chat.id === chatId) ?? visible[0];
+    const scroll = page === renderedPage && project === renderedProject ? list.scrollTop : 0;
+    renderedPage = page;
+    renderedProject = project;
+    if (selection?.id !== chatId) nodeId = null;
+    chatId = selection?.id ?? null;
+    if (!selection?.nodes.has(nodeId)) nodeId = selection?.main?.id ?? null;
+    list.replaceChildren();
+    if (!visible.length) list.append(element('p', 'live-empty', lastObservation ? 'No chats observed.' : 'Waiting for the first observation.'));
+    for (const chat of visible) {
+      const button = element('button', 'live-chat-button');
+      button.type = 'button';
+      button.dataset.liveChatId = chat.id;
+      button.setAttribute('aria-pressed', chat.id === chatId);
+      const counts = chat.main ? agentCounts(chat, chat.main) : [0, 0];
+      button.append(
+        element('strong', '', chat.title),
+        element('span', 'live-chat-project', projectName(chat.project)),
+        statusLabel(chat.status),
+        element('span', 'live-chat-project', relationshipSummary(...counts)),
+      );
+      button.addEventListener('click', () => {
+        if (chatId === chat.id) return;
+        chatId = chat.id;
+        nodeId = chat.main?.id ?? null;
+        renderChats();
+      });
+      list.append(button);
+      if (focusedChatId === chat.id) button.focus({ preventScroll: true });
+    }
+    list.scrollTop = scroll;
+    get('live-list-count').textContent = textCount(filtered.length, 'chat');
+    get('live-pagination').hidden = numPages === 1;
+    get('live-page').textContent = (page + 1) + ' / ' + numPages;
+    get('live-prev').disabled = page === 0;
+    get('live-next').disabled = page + 1 >= numPages;
+    renderDetails(selection);
+  }
+
+  function renderLiveMotion() {
+    const allowed = liveMotion && !reducedMotion.matches;
+    const button = get('live-motion');
+    button.setAttribute('aria-pressed', allowed);
+    button.textContent = allowed ? 'Motion on' : 'Motion off';
+    button.disabled = reducedMotion.matches;
+    button.title = reducedMotion.matches ? 'Motion is off because your system requests reduced motion' : '';
+    wall.dataset.motion = allowed && live && !document.hidden && state === 'connected' ? 'active' : 'off';
+  }
+
+  function setState(next) {
+    state = next;
+    const [label, baseMessage] = states[next];
+    const message = lastObservation && (next === 'stale' || next === 'disconnected')
+      ? baseMessage + ' Showing the last observation.' : baseMessage;
+    if (connection.textContent !== label) connection.textContent = label;
+    connection.dataset.state = next;
+    get('live-notice').textContent = message;
+    get('live-notice').hidden = !message;
+    renderLiveMotion();
+  }
+
+  function canPoll() {
+    return live && !document.hidden;
+  }
+
+  function schedulePoll(delay) {
+    clearTimeout(pollTimer);
+    if (canPoll()) pollTimer = setTimeout(poll, delay);
+  }
+
+  function receiveSnapshot(data) {
+    const observed = Date.parse(data?.observedAt);
+    if (!Number.isFinite(observed) || observed > Date.now() + 2000 ||
+        typeof data.scope !== 'string' || !Array.isArray(data.chats)) throw new Error('Invalid observation');
+    lastObservation = observed;
+    get('live-receipt').textContent = 'Observed ' + showTime(observed);
+    get('live-scope').textContent = data.scope;
+    get('live-scope').hidden = !data.scope;
+    const fingerprint = JSON.stringify(data.chats);
+    if (fingerprint !== lastData) {
+      lastData = fingerprint;
+      const indexed = new Map();
+      for (const chat of data.chats) {
+        if (chat && typeof chat.id === 'string' && Array.isArray(chat.nodes) && !indexed.has(chat.id)) {
+          indexed.set(chat.id, indexChat(chat));
+        }
+      }
+      liveChats = [...indexed.values()].sort((a, b) => projectName(a.project).localeCompare(projectName(b.project)) ||
+        a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+      const index = liveChats.filter(chat => projectSelect.value === 'all' ||
+        projectKey(chat.project) === projectSelect.value).findIndex(chat => chat.id === chatId);
+      if (index >= 0) page = Math.floor(index / pageSize);
+      updateProjectOptions();
+      renderChats();
+    }
+    clearTimeout(staleTimer);
+    const remaining = observed + staleAfter - Date.now();
+    if (remaining <= 0) {
+      setState('stale');
+      return;
+    }
+    setState('connected');
+    staleTimer = setTimeout(() => {
+      if (canPoll() && state === 'connected') setState('stale');
+    }, remaining);
+  }
+
+  function failRequest(request) {
+    if (activeRequest !== request) return;
+    activeRequest = undefined;
+    clearTimeout(request.deadline);
+    clearTimeout(staleTimer);
+    request.controller.abort();
+    if (!canPoll()) return;
+    setState('disconnected');
+    consecutiveFailures += 1;
+    schedulePoll(Math.min(30000, pollInterval * 2 ** Math.min(consecutiveFailures, 3)));
+  }
+
+  async function poll() {
+    if (!canPoll() || activeRequest) return;
+    const request = { controller: new AbortController() };
+    activeRequest = request;
+    request.deadline = setTimeout(() => failRequest(request), requestTimeout);
+    try {
+      const response = await fetch('/api/live', {
+        signal: request.controller.signal, cache: 'no-store', redirect: 'error', mode: 'same-origin',
+      });
+      if (!response.ok) throw new Error('Observation unavailable');
+      const data = await response.json();
+      if (activeRequest !== request || !canPoll()) return;
+      receiveSnapshot(data);
+      consecutiveFailures = 0;
+      activeRequest = undefined;
+      clearTimeout(request.deadline);
+      schedulePoll(pollInterval);
+    } catch {
+      failRequest(request);
+    }
+  }
+
+  function stopPolling() {
+    clearTimeout(pollTimer);
+    clearTimeout(staleTimer);
+    if (activeRequest) {
+      const request = activeRequest;
+      activeRequest = undefined;
+      clearTimeout(request.deadline);
+      request.controller.abort();
+    }
+    setState('paused');
+  }
+
+  function resumePolling() {
+    if (!canPoll()) return;
+    consecutiveFailures = 0;
+    const awaiting = lastObservation && Date.now() - lastObservation >= staleAfter ? 'stale' : 'reconnecting';
+    setState(lastObservation ? awaiting : 'connecting');
+    schedulePoll(0);
+  }
+
+  function switchView(showLive) {
+    live = showLive;
+    get('live-view').setAttribute('aria-pressed', live);
+    get('demo-view').setAttribute('aria-pressed', !live);
+    get('demo-main').hidden = live;
+    get('demo-controls').hidden = live;
+    get('active-count').hidden = live;
+    get('demo-badge').hidden = live;
+    get('live-motion').hidden = !live;
+    wall.hidden = !live;
+    if (live) {
+      if (playback === 'playing') pause();
+      resumePolling();
+    } else {
+      stopPolling();
+    }
+  }
+
+  get('view-switch').hidden = false;
+  get('live-view').addEventListener('click', () => { if (!live) switchView(true); });
+  get('demo-view').addEventListener('click', () => { if (live) switchView(false); });
+  get('live-motion').addEventListener('click', () => {
+    liveMotion = !liveMotion;
+    renderLiveMotion();
+  });
+  reducedMotion.addEventListener('change', renderLiveMotion);
+  projectSelect.addEventListener('change', () => {
+    page = 0;
+    renderChats();
+  });
+  get('live-prev').addEventListener('click', () => { page -= 1; renderChats(); });
+  get('live-next').addEventListener('click', () => { page += 1; renderChats(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!live) return;
+    if (document.hidden) stopPolling();
+    else resumePolling();
+  });
+  renderChats();
+  switchView(true);
+})();
 </script>
 </body>
 </html>

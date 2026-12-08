@@ -1,0 +1,347 @@
+"""Read-only, loopback Starbranch viewer. Run with python -B starbranch.py."""
+
+import argparse
+from collections import deque
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path, PureWindowsPath
+import re
+import secrets
+import socket
+import sqlite3
+import threading
+import time
+import unicodedata
+
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+SEED_LIMIT = 96
+CHAT_LIMIT = 12
+NODE_LIMIT = 64
+DEPTH_LIMIT = 32
+FRESH_SECONDS = 600
+CACHE_SECONDS = 2
+INDEX = Path(__file__).with_name("index.html")
+
+# This predicate matches Codex's partial index for interactive chats. SQLite
+# can walk that index without fetching the underlying preview text.
+INTERACTIVE_SOURCES = """('cli','vscode','{"custom":"atlas"}','{"custom":"chatgpt"}')"""
+ROOT_CLASS = f"""(
+    thread_source IN ('user', 'chatgpt_handoff', 'agent_created_thread')
+    OR ((thread_source IS NULL OR thread_source = '') AND source IN {INTERACTIVE_SOURCES})
+)"""
+INTERACTIVE_SEEDS_SQL = f"""
+    SELECT id, updated_at_ms FROM threads
+    WHERE archived = 0 AND preview <> '' AND attached_thread_parent_id IS NULL
+          AND source IN {INTERACTIVE_SOURCES} AND {ROOT_CLASS}
+    ORDER BY updated_at_ms DESC, id DESC LIMIT ?
+"""
+ROOT_SQL = f"SELECT 1 FROM threads WHERE id = ? AND archived = 0 AND {ROOT_CLASS}"
+THREAD_SQL = """
+    SELECT t.id, t.archived, t.name, t.agent_nickname, t.model,
+           t.reasoning_effort, t.cwd, t.project_id, p.name AS project_name
+    FROM threads AS t LEFT JOIN projects AS p ON p.id = t.project_id
+    WHERE t.id = ?
+"""
+TURN_SQL = """
+    SELECT turn_id, status, started_at, completed_at FROM thread_turns
+    WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT 1
+"""
+
+
+def iso(stamp):
+    if not isinstance(stamp, (int, float)) or not 0 < stamp < 253402300799:
+        return None
+    return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="seconds")
+
+
+def label(value, limit=80):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        return None
+    if any(unicodedata.category(ch).startswith("C") for ch in value):
+        return None
+    if any(ch in value for ch in "\\/:<>"):
+        return None
+    return value.strip()
+
+
+def project(row):
+    if row["project_id"]:
+        return label(row["project_name"]) or "Unknown project"
+    path = PureWindowsPath(row["cwd"] or "")
+    parts = [p.casefold() for p in path.parts]
+    if len(parts) >= 4 and parts[-4:-2] == ["documents", "codex"] and re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[-2]):
+        return "Projectless"
+    if "github" in parts[:-1] or "worktrees" in parts[:-1]:
+        return label(path.name) or "Unknown workspace"
+    return "Unknown workspace"
+
+
+@contextmanager
+def reader(path):
+    # A live Codex WAL must already have its sidecars. Never open a missing
+    # store or switch to immutable mode, which can hide committed WAL frames.
+    if not all(Path(str(path) + suffix).is_file() for suffix in ("", "-wal", "-shm")):
+        raise sqlite3.OperationalError("Local source unavailable")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.4)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        yield db
+
+
+class Snapshot:
+    def __init__(self, folder):
+        self.folder = folder
+        self.key = secrets.token_bytes(32)
+        self.lock = threading.Lock()
+        self.baseline = None
+        self.previous_poll = None
+        self.cache = None
+        self.cached_at = 0
+
+    def alias(self, kind, raw):
+        payload = (kind + "\0" + raw).encode("utf-8")
+        return hmac.new(self.key, payload, hashlib.sha256).hexdigest()[:24]
+
+    def read(self):
+        with self.lock:
+            tick = time.monotonic()
+            if self.cache is not None and tick - self.cached_at < CACHE_SECONDS:
+                return self.cache
+            try:
+                with reader(self.folder / "state_5.sqlite") as state, reader(self.folder / "thread_history_1.sqlite") as history:
+                    now = time.time()
+                    # A long polling gap, including sleep or a closed browser,
+                    # starts a fresh observation window.
+                    baseline = self.baseline
+                    if baseline is None or self.previous_poll is None or tick - self.previous_poll > 30:
+                        baseline = now
+                    result = self.collect(state, history, now, baseline)
+                self.cache = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode()
+                self.cached_at = tick
+                self.baseline = baseline
+                self.previous_poll = tick
+                return self.cache
+            except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
+                self.cache = self.baseline = self.previous_poll = None
+                raise
+
+    def collect(self, state, history, now, baseline):
+        # Each seed query traverses an ordered index (rowid for new turns).
+        # Resolve helper activity back to its root even if the root is old.
+        turns = history.execute(
+            "SELECT thread_id, started_at FROM thread_turns ORDER BY rowid DESC LIMIT ?", (SEED_LIMIT,)
+        )
+        recent = {}
+        for row in turns:
+            recent[row[0]] = max(recent.get(row[0], 0), row[1] or 0)
+        updates = state.execute(
+            "SELECT id, updated_at_ms FROM threads ORDER BY updated_at_ms DESC, id DESC LIMIT ?", (SEED_LIMIT,)
+        )
+        for row in updates:
+            recent[row[0]] = max(recent.get(row[0], 0), (row[1] or 0) / 1000)
+
+        # Reserve independent discovery for user chats during bursts of
+        # internal activity that can consume both general recency windows.
+        for row in state.execute(INTERACTIVE_SEEDS_SQL, (CHAT_LIMIT,)):
+            recent[row[0]] = max(recent.get(row[0], 0), (row[1] or 0) / 1000)
+
+        tree = {}
+        parent_cache = {}
+        clipped = False
+        for seed in sorted(recent, key=recent.get, reverse=True):
+            path = [seed]
+            while len(path) <= DEPTH_LIMIT:
+                child = path[-1]
+                if child not in parent_cache:
+                    edge = state.execute(
+                        "SELECT parent_thread_id FROM thread_spawn_edges WHERE child_thread_id = ?", (child,)
+                    ).fetchone()
+                    parent_cache[child] = edge[0] if edge else None
+                parent = parent_cache[child]
+                if parent is None:
+                    if child not in tree and state.execute(ROOT_SQL, (child,)).fetchone() is None:
+                        break
+                    if child not in tree and len(tree) >= CHAT_LIMIT:
+                        clipped = True
+                        break
+                    members = tree.setdefault(child, {})
+                    for member in reversed(path):
+                        if member not in members and len(members) >= NODE_LIMIT:
+                            clipped = True
+                            break
+                        members[member] = parent_cache[member]
+                    break
+                if parent in path:
+                    clipped = True
+                    break
+                path.append(parent)
+            else:
+                clipped = True
+
+        chats = []
+        for root, members in tree.items():
+            # Prioritize paths to recently active descendants, then fill out
+            # all other branches breadth first within the per-chat bound.
+            queue = deque(members)
+            while queue:
+                parent = queue.popleft()
+                edges = state.execute(
+                    "SELECT child_thread_id FROM thread_spawn_edges WHERE parent_thread_id = ? LIMIT ?",
+                    (parent, NODE_LIMIT + 1),
+                )
+                for (child,) in edges:
+                    if child in members:
+                        continue
+                    if len(members) >= NODE_LIMIT:
+                        clipped = True
+                        break
+                    members[child] = parent
+                    queue.append(child)
+
+            nodes = []
+            visible = set()
+            chat_project = "Unknown workspace"
+            for raw, parent in members.items():
+                if parent is not None and parent not in visible:
+                    clipped = True
+                    continue
+                row = state.execute(THREAD_SQL, (raw,)).fetchone()
+                if row is None:
+                    clipped = True
+                    continue
+                node_id = self.alias("thread", raw)
+                if parent is None:
+                    name = label(row["name"]) or "Chat " + node_id[:5]
+                    chat_project = project(row)
+                else:
+                    name = label(row["agent_nickname"]) or "Agent " + node_id[:5]
+                turn = history.execute(TURN_SQL, (raw,)).fetchone()
+                status = "unknown"
+                if turn:
+                    if turn["status"] == "inProgress":
+                        status = "unconfirmed"
+                        started = turn["started_at"]
+                        if iso(started) and baseline < started <= now and now - started <= FRESH_SECONDS:
+                            status = "running"
+                    elif turn["status"] in ("completed", "interrupted", "failed"):
+                        status = turn["status"]
+                nodes.append({
+                    "id": node_id, "parentId": self.alias("thread", parent) if parent else None,
+                    "label": name, "model": label(row["model"]), "effort": label(row["reasoning_effort"]),
+                    "status": status, "turnId": self.alias("turn", turn["turn_id"]) if turn else None,
+                    "startedAt": iso(turn["started_at"]) if turn else None,
+                    "completedAt": iso(turn["completed_at"]) if turn else None,
+                })
+                visible.add(raw)
+            if nodes:
+                root_node = nodes[0]
+                status = root_node["status"]
+                if any(n["status"] == "running" for n in nodes):
+                    status = "running"
+                elif any(n["status"] == "unconfirmed" for n in nodes):
+                    status = "unconfirmed"
+                chats.append({"id": root_node["id"], "title": root_node["label"], "project": chat_project,
+                              "status": status, "nodes": nodes})
+
+        scope = (f"Latest {SEED_LIMIT} turn entries, {SEED_LIMIT} updates and {CHAT_LIMIT} interactive chats across local projects. "
+                 f"Up to {CHAT_LIMIT} unarchived root chats and {NODE_LIMIT} nodes each. "
+                 "Running means an open turn started during observation in the last 10 minutes. "
+                 "Earlier open turns are unconfirmed. Missing history shows as unknown.")
+        if clipped:
+            scope += " Some chats or branches are outside this snapshot."
+        return {"observedAt": iso(now), "chats": chats, "scope": scope}
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def server_bind(self):
+        # Windows otherwise permits a second listener to reuse an address.
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        # A dropped client or malformed source must not put private data in logs.
+        pass
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(5)
+        return connection, address
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def send_error(self, code, message=None, explain=None):
+        self.reply(code, b"Request unavailable.", "text/plain")
+
+    def reply(self, code, content, content_type):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        if getattr(self, "command", None) != "HEAD":
+            self.wfile.write(content)
+
+    def do_GET(self):
+        authority = f"{HOST}:{self.server.server_port}"
+        hosts = [[authority]]
+        origins_allowed = [["http://" + authority]]
+        if self.server.server_port == 80:
+            hosts.append([HOST])
+            origins_allowed.append(["http://" + HOST])
+        origins = self.headers.get_all("Origin", [])
+        sites = self.headers.get_all("Sec-Fetch-Site", [])
+        if (self.headers.get_all("Host", []) not in hosts
+                or (origins and origins not in origins_allowed)
+                or (sites and sites not in (["same-origin"], ["none"]))):
+            self.send_error(403)
+            return
+        try:
+            if self.path in ("/", "/index.html"):
+                self.reply(200, INDEX.read_bytes(), "text/html")
+            elif self.path == "/api/live":
+                self.reply(200, self.server.snapshot.read(), "application/json")
+            else:
+                self.send_error(404)
+        except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
+            self.send_error(503)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("Choose a port from 1 through 65535.")
+    try:
+        with Server((HOST, args.port), Handler) as server:
+            server.snapshot = Snapshot(Path.home() / ".codex")
+            print(f"Starbranch is available at http://{HOST}:{server.server_port}/", flush=True)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except OSError:
+        parser.exit(1, "Starbranch could not open the local listener. Choose another port.\n")
+
+
+if __name__ == "__main__":
+    main()
