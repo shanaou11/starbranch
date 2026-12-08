@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Starbranch</title>
+<style>
+:root {
+  color-scheme: dark;
+  --background: #070d16;
+  --panel: #0a131d;
+  --text: #f0f5ff;
+  --soft: #b4c5d8;
+  --dim: #8fa5bb;
+  --border: #2c4658;
+  --mint: #83f9e4;
+  --violet: #b5a2ff;
+  --gold: #ffc77d;
+  --teal: #67e9db;
+  --rose: #ff9bb3;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: var(--background);
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 280px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+[hidden] { display: none !important; }
+.symbols { position: absolute; width: 0; height: 0; pointer-events: none; }
+.shell { max-width: 1700px; margin: 0 auto; padding: 0 clamp(12px, 2vw, 30px) 24px; }
+.top {
+  min-height: 78px;
+  display: flex;
+  gap: 14px 23px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 18px;
+  padding: 12px 0;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand svg { width: 37px; height: 37px; color: var(--mint); filter: drop-shadow(0 0 8px #53e6c8a0); }
+h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1; margin: 0; }
+.total {
+  border-left: 1px solid #5b7087;
+  padding-left: 20px;
+  color: var(--soft);
+  font-size: 16px;
+  white-space: nowrap;
+}
+.demo {
+  border: 1px solid #a47154;
+  background: #302019;
+  color: #ffd0a3;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-left: auto; }
+.group { display: flex; align-items: center; background: #0c1622; border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 3px; }
+.group button, .replay { border: 1px solid transparent; border-radius: 8px; min-height: 38px; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.group button { background: transparent; padding: 0 11px; color: var(--soft); }
+.group button:hover { background: #152435; }
+.group button[aria-pressed="true"] { color: var(--text); background: #1a3040; border-color: #385d6a; }
+.replay { padding: 0 13px; color: var(--mint); background: #0e282c; border-color: #5dbbb3; }
+.replay:hover, .transport:hover { background: #194045; }
+.replay span { font-size: 20px; vertical-align: -.08em; margin-right: 4px; }
+.board { display: grid; gap: 13px; }
+.board[data-mode="focused"] { grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.board[data-mode="busy"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.chat {
+  --frame: #5b8d9d;
+  --accent: var(--mint);
+  --cloud: #1dafb0;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 240px;
+  background: #09111b;
+  border: 1px solid var(--frame);
+  border-radius: 15px;
+}
+.chat[data-tone="gold"] { --accent: var(--gold); --frame: #876b56; --cloud: #b16a3f; }
+.chat[data-tone="violet"] { --accent: var(--violet); --frame: #7772a3; --cloud: #6751bd; }
+.chat[data-tone="rose"] { --accent: var(--rose); --frame: #8d677d; --cloud: #a5436c; }
+.chat.is-selected { --frame: #79edde; box-shadow: 0 0 25px #4fedd31c, inset 0 0 25px #4fedd30c; }
+.board[data-mode="focused"] .chat.is-selected {
+  grid-column: 1;
+  grid-row: span 2;
+  min-height: clamp(510px, 65vh, 700px);
+}
+.board[data-mode="busy"] .chat { min-height: 170px; }
+.sky, .graph-lines {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  pointer-events: none;
+}
+.sky { z-index: -1; background: radial-gradient(ellipse at 14% 95%, color-mix(in srgb, var(--cloud) 17%, transparent), transparent 49%), radial-gradient(ellipse at 101% 53%, color-mix(in srgb, #a76849 14%, transparent), transparent 42%); }
+.chat-title {
+  display: flex;
+  align-items: flex-start;
+  text-align: left;
+  gap: 12px;
+  border: 0;
+  background: transparent;
+  padding: 16px 18px 1px;
+  min-width: 0;
+  font-size: clamp(18px, 2.2vw, 28px);
+  font-weight: 700;
+  letter-spacing: -.027em;
+  line-height: 1.13;
+}
+.chat-title:focus-visible { outline-offset: -5px; }
+.chat-title::before { content: ''; background: var(--accent); width: 5px; height: 1em; margin-top: .08em; border-radius: 2px; flex: 0 0 auto; }
+.chat-title:hover .chat-name { color: var(--accent); }
+.chat-name { overflow-wrap: anywhere; }
+.branch-counts { color: var(--soft); margin: 7px 16px 0 35px; font-size: 13px; line-height: 1.3; }
+.board[data-mode="focused"] .is-selected .chat-title { font-size: clamp(26px, 3.2vw, 47px); padding: 23px 24px 2px; }
+.board[data-mode="focused"] .is-selected .chat-title::before { width: 7px; }
+.board[data-mode="focused"] .is-selected .branch-counts { font-size: clamp(15px, 1.4vw, 20px); margin-left: 43px; }
+.board[data-mode="busy"] .chat-title { font-size: clamp(17px, 1.6vw, 22px); }
+.chart { position: relative; flex: 1; min-height: 105px; margin: 0 13px; }
+.graph-lines { overflow: visible; }
+.graph-lines path { fill: none; stroke: var(--tone); stroke-width: 1.65; vector-effect: non-scaling-stroke; opacity: .85; }
+.graph-lines path.is-new { animation: draw .7s ease-out both; }
+@keyframes draw {
+  from { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: .25; }
+  to { stroke-dasharray: 1; stroke-dashoffset: 0; opacity: .85; }
+}
+.node {
+  --size: 38px;
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  transform: translate(-50%, -50%);
+  appearance: none;
+  border: 0;
+  padding: 0;
+  width: max(44px, var(--size));
+  height: max(44px, var(--size));
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--tone);
+  border-radius: 50%;
+}
+.node[data-model="Astra"] { --size: 45px; }
+.node[data-status="Complete"] { --glow: 6px; filter: saturate(.72); }
+.node[aria-pressed="true"] { z-index: 2; }
+.star { width: var(--size); height: var(--size); pointer-events: none; overflow: visible; }
+.star .halo { fill: currentColor; opacity: .12; filter: blur(4px); }
+.star .shine { fill: currentColor; filter: drop-shadow(0 0 var(--glow, 9px) currentColor); }
+.star .nucleus { fill: #fff6ed; opacity: .92; }
+.node .ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: .27; }
+.node .selection-ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: 0; }
+.node:hover .selection-ring, .node[aria-pressed="true"] .selection-ring { opacity: .87; }
+.node.is-new .star { animation: arrive .7s ease-out both; }
+@keyframes arrive {
+  from { opacity: .25; transform: scale(.65); }
+  52% { opacity: 1; transform: scale(1.12); }
+  to { opacity: 1; transform: scale(1); }
+}
+.marker {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  height: 17px;
+  width: 17px;
+  border-radius: 50%;
+  color: var(--tone);
+  border: 1px solid currentColor;
+  background: #0a1420;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 700;
+}
+.node-label {
+  display: none;
+  position: absolute;
+  width: max-content;
+  color: var(--text);
+  text-shadow: 0 1px 5px #000, 0 0 14px #000;
+  text-align: left;
+  pointer-events: none;
+}
+.node-label strong { display: block; font-size: clamp(13px, 1.56vw, 22px); line-height: 1.14; letter-spacing: -.025em; }
+.node-label small { color: var(--soft); font-size: clamp(11px, 1.15vw, 15px); display: block; margin-top: 4px; }
+.board[data-mode="focused"] .is-selected .node { --size: 58px; }
+.board[data-mode="focused"] .is-selected .node[data-model="Astra"] { --size: 70px; }
+.board[data-mode="focused"] .is-selected .node-label { display: block; left: calc(50% + 31px); top: 50%; transform: translateY(-50%); }
+.board[data-mode="focused"] .is-selected .node[data-label="below"] .node-label { top: calc(50% + 37px); left: 50%; transform: translateX(-50%); text-align: center; }
+.board[data-mode="focused"] .is-selected .node[data-label="above"] .node-label { top: auto; bottom: calc(50% + 31px); left: 50%; transform: translateX(-50%); text-align: center; }
+.board[data-mode="focused"] .chat:not(.is-selected) .node[data-label="below"][data-solo="true"] .node-label { display: block; top: 100%; left: 50%; transform: translateX(-50%); text-align: center; }
+.board[data-mode="busy"] .node { --size: 30px; }
+.board[data-mode="busy"] .node[data-model="Astra"] { --size: 36px; }
+.board[data-mode="busy"] .marker { width: 15px; height: 15px; font-size: 9px; }
+.inspector {
+  display: grid;
+  grid-template-columns: minmax(165px, 1.55fr) minmax(60px, .65fr) minmax(60px, .65fr) minmax(78px, .75fr) minmax(115px, 1fr);
+  column-gap: 19px;
+  row-gap: 10px;
+  margin: 12px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 12px 17px;
+  background: #0c1622;
+}
+.inspector > div { min-width: 0; }
+.inspector dt { color: var(--dim); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 4px; }
+.inspector dd { margin: 0; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+#assignment { font-weight: 650; }
+#status { color: var(--mint); }
+#status[data-status="Running"] { color: var(--gold); }
+.timeline {
+  display: grid;
+  grid-template-columns: auto minmax(82px, 1fr) auto;
+  align-items: center;
+  gap: 13px 22px;
+  min-height: 83px;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 12px 17px;
+  background: #0b1420;
+}
+.transport { display: flex; align-items: center; gap: 10px; text-align: left; background: transparent; border: 0; padding: 0; min-height: 44px; border-radius: 22px 8px 8px 22px; }
+.transport .icon {
+  display: grid;
+  place-items: center;
+  color: var(--mint);
+  border: 1px solid var(--mint);
+  background: #102a30;
+  box-shadow: 0 0 12px #5de4cd33;
+  width: 43px;
+  height: 43px;
+  border-radius: 50%;
+}
+.transport .icon svg { width: 19px; height: 19px; }
+#transport-label { font-size: 15px; font-weight: 700; min-width: 61px; }
+.track-wrap { padding-left: 18px; border-left: 1px solid var(--border); }
+.track {
+  position: relative;
+  height: 3px;
+  border-radius: 3px;
+  background: #526980;
+  margin: 10px 4px 8px;
+  --progress: 0%;
+}
+.track::before { content: ''; display: block; width: var(--progress); height: 100%; background: #a0efec; border-radius: 3px; }
+.track::after { content: ''; position: absolute; height: 16px; width: 3px; left: var(--progress); top: -6px; transform: translateX(-50%); background: #fff; border-radius: 3px; box-shadow: 0 0 8px #d4ffff72; }
+.tick { position: absolute; top: 50%; width: 7px; height: 7px; border-radius: 50%; background: var(--tick); transform: translate(-50%, -50%); box-shadow: 0 0 8px var(--tick); }
+.times { display: flex; justify-content: space-between; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; background: repeating-linear-gradient(90deg, transparent 0 calc(8.333% - 1px), #466077 calc(8.333% - 1px) 8.333%) center top / 86% 4px no-repeat; padding-top: 1px; }
+.mode { justify-self: end; font-size: 12px; font-weight: 700; color: var(--mint); border: 1px solid #477f79; border-radius: 20px; padding: 5px 10px; white-space: nowrap; }
+.mode::before { content: ''; width: 6px; height: 6px; border-radius: 50%; display: inline-block; vertical-align: .08em; margin-right: 6px; background: currentColor; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+@media (max-width: 1100px) {
+  .board[data-mode="busy"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .board[data-mode="focused"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .board[data-mode="focused"] .is-selected .node { --size: 45px; }
+  .board[data-mode="focused"] .is-selected .node[data-model="Astra"] { --size: 53px; }
+  .board[data-mode="focused"] .is-selected .node-label { left: calc(50% + 23px); }
+}
+@media (max-width: 760px) {
+  .top { column-gap: 13px; margin-bottom: 12px; }
+  .total { padding-left: 12px; font-size: 14px; }
+  .toolbar { margin-left: 0; }
+  .board[data-mode="focused"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  .board[data-mode="focused"] .chat.is-selected { grid-column: 1 / -1; grid-row: auto; min-height: 375px; }
+  .chat { min-height: 175px; }
+  .board[data-mode="busy"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  main:has(.board[data-mode="busy"]) { display: flex; flex-direction: column; }
+  .board[data-mode="busy"] ~ .inspector { position: sticky; top: 0; z-index: 3; order: -1; margin: 0 0 12px; }
+  .inspector { column-gap: 13px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .inspector > div:first-child { grid-column: 1 / -1; }
+  .timeline { gap: 9px 11px; padding: 10px 11px; }
+  .track-wrap { padding-left: 10px; }
+}
+@media (max-width: 460px) {
+  .top { gap: 9px; }
+  .brand svg { width: 29px; height: 29px; }
+  .total { padding-left: 9px; font-size: 13px; }
+  .demo { padding-inline: 7px; }
+  .toolbar { width: 100%; justify-content: space-between; gap: 5px; }
+  .group button, .replay { font-size: 13px; padding-inline: 8px; }
+  .chat-title { font-size: 17px; gap: 7px; padding-inline: 9px; }
+  .branch-counts { margin-left: 21px; font-size: 11px; }
+  .board[data-mode="focused"] .is-selected .chat-title { padding-left: 14px; }
+  .board[data-mode="focused"] .is-selected .branch-counts { margin-left: 34px; }
+  .chart { margin: 0 4px; }
+  .board[data-mode="focused"] .is-selected .node-label { left: 50%; top: 100%; transform: translateX(-50%); text-align: center; }
+  .board[data-mode="focused"] .is-selected .node[data-label="below"] .node-label { top: 100%; }
+  .board[data-mode="focused"] .is-selected .node[data-label="above"] .node-label { top: auto; bottom: 100%; }
+  .board[data-mode="focused"] .is-selected .node-label strong { font-size: 12px; }
+  .board[data-mode="focused"] .is-selected .node-label small { margin-top: 1px; }
+  .inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .timeline { grid-template-columns: auto minmax(0, 1fr); }
+  .mode { grid-column: 2; }
+}
+@media (prefers-reduced-motion: reduce), (update: slow) {
+  *, *::before, *::after { animation: none !important; }
+}
+</style>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <path id="four-point-star" d="M0 -24 Q1.7 -6.5 6 -3 Q10 -1.1 24 0 Q9 1.3 5 4 Q1.8 7.2 0 24 Q-1.8 7.2 -5 4 Q-9 1.3 -24 0 Q-10 -1.1 -6 -3 Q-1.7 -6.5 0 -24Z"/>
+    <g id="orbit">
+      <circle cx="500" cy="275" r="452" fill="none" stroke="#a9c1ce" stroke-opacity=".52" stroke-width="1.2" stroke-dasharray="1.5 7"/>
+      <path d="M29 49v23M17 60h24M964 484v25M952 496h24M942 43v22M931 54h22M43 496v25M31 508h24" fill="none" stroke="#b2ccd8" stroke-opacity=".44"/>
+      <path d="M5 85v372M995 85v372" fill="none" stroke="#b2ccd8" stroke-opacity=".45" stroke-width="12" stroke-dasharray="1 29"/>
+    </g>
+  </defs>
+</svg>
+<div class="shell">
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="-25 -25 50 50" aria-hidden="true"><use href="#four-point-star" fill="currentColor"/></svg>
+      <h1>Starbranch</h1>
+    </div>
+    <div class="total" id="active-count">3 active chats</div>
+    <span class="demo">Demo</span>
+    <div class="toolbar">
+      <div class="group" role="group" aria-label="Chat view">
+        <button type="button" id="focused" aria-pressed="true">Focused <span aria-hidden="true">·</span> 3</button>
+        <button type="button" id="busy" aria-pressed="false">Busy <span aria-hidden="true">·</span> 12</button>
+      </div>
+      <button type="button" class="replay" id="restart" aria-label="Replay from the beginning"><span aria-hidden="true">↻</span>Replay</button>
+    </div>
+  </header>
+  <main>
+    <section class="board" data-mode="focused" id="board" aria-label="Chat constellations"></section>
+    <dl class="inspector" aria-label="Selected agent details">
+      <div><dt>Assignment</dt><dd id="assignment"></dd></div>
+      <div><dt>Model</dt><dd id="model"></dd></div>
+      <div><dt>Effort</dt><dd id="effort"></dd></div>
+      <div><dt>Status</dt><dd id="status"></dd></div>
+      <div><dt>Parent</dt><dd id="parent"></dd></div>
+    </dl>
+    <section class="timeline" aria-label="Demo timeline">
+      <button type="button" class="transport" id="transport">
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path id="transport-icon" d="M5 2 17 10 5 18Z"/></svg></span>
+        <span id="transport-label">Play</span>
+      </button>
+      <div class="track-wrap">
+        <div class="track" id="track" role="progressbar" aria-label="Replay progress" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0">
+          <span class="tick" style="left:13.33%;--tick:var(--gold)"></span>
+          <span class="tick" style="left:28.67%;--tick:var(--teal)"></span>
+          <span class="tick" style="left:42.67%;--tick:var(--rose)"></span>
+          <span class="tick" style="left:65.33%;--tick:var(--mint)"></span>
+        </div>
+        <div class="times" aria-hidden="true"><span id="elapsed">0:00</span><span>0:15</span></div>
+      </div>
+      <div class="mode" id="mode">Preview</div>
+    </section>
+    <p class="sr-only" id="announcement" aria-live="polite"></p>
+  </main>
+</div>
+<script>
+'use strict';
+
+const duration = 15000;
+const models = {
+  Astra: 'violet',
+  Sol: 'gold',
+  Terra: 'teal',
+  Luna: 'rose',
+};
+const statusGlyphs = { Running: '•', Complete: '✓' };
+
+function agent(assignment, model, effort, parent = null, start = 0, finish = Infinity) {
+  return { assignment, model, effort, parent, start, finish };
+}
+
+const chats = [
+  {
+    name: 'Release review',
+    tone: 'teal',
+    agents: [
+      agent('Coordinate review', 'Astra', 'Medium', null, 0, 15000),
+      agent('Check form recovery', 'Sol', 'Medium', 0, 2000, 13000),
+      agent('Verify layout', 'Terra', 'Low', 0, 4300, 11800),
+      agent('Test draft restore', 'Luna', 'Low', 1, 6400, 8300),
+    ],
+  },
+  {
+    name: 'Backup check',
+    tone: 'gold',
+    agents: [agent('Verify backup', 'Sol', 'Low', null, 0, 9800)],
+  },
+  {
+    name: 'Catalog review',
+    tone: 'violet',
+    agents: [
+      agent('Review catalog', 'Astra', 'Medium'),
+      agent('Check item names', 'Sol', 'Low', 0),
+      agent('Compare samples', 'Terra', 'Low', 1, 0, 0),
+    ],
+  },
+  {
+    name: 'Landing page',
+    tone: 'rose',
+    agents: [agent('Draft page', 'Terra', 'Medium'), agent('Review copy', 'Luna', 'Low', 0, 0, 0)],
+  },
+  { name: 'Notes index', tone: 'teal', agents: [agent('Index notes', 'Luna', 'Low', null, 0, 0)] },
+  {
+    name: 'Import preview',
+    tone: 'violet',
+    agents: [agent('Review import', 'Astra', 'High'), agent('Check column mapping', 'Sol', 'Medium', 0)],
+  },
+  { name: 'Weekly summary', tone: 'gold', agents: [agent('Draft summary', 'Sol', 'Medium')] },
+  {
+    name: 'Icon library',
+    tone: 'teal',
+    agents: [
+      agent('Evaluate icons', 'Terra', 'Medium'),
+      agent('Check sizes', 'Luna', 'Low', 0, 0, 0),
+      agent('Compare variants', 'Sol', 'Low', 0),
+    ],
+  },
+  { name: 'Help center', tone: 'rose', agents: [agent('Proofread help pages', 'Luna', 'Low', null, 0, 0)] },
+  {
+    name: 'Search filters',
+    tone: 'violet',
+    agents: [
+      agent('Coordinate filter tests', 'Astra', 'Medium'),
+      agent('Test combinations', 'Sol', 'High', 0),
+      agent('Check mobile layout', 'Terra', 'Low', 0),
+    ],
+  },
+  { name: 'Schedule notes', tone: 'gold', agents: [agent('Review schedule', 'Sol', 'Low', null, 0, 0)] },
+  {
+    name: 'Archive tidy-up',
+    tone: 'teal',
+    agents: [agent('Inspect archive', 'Terra', 'Low'), agent('Check titles', 'Luna', 'Low', 0)],
+  },
+];
+
+const positions = {
+  solo: [[50, 45, 'below']],
+  pair: [[27, 52, 'below'], [71, 52, 'below']],
+  chain: [[19, 55, 'below'], [50, 50, 'above'], [81, 46, 'below']],
+  fork: [[18, 56, 'below'], [49, 30, 'above'], [49, 75, 'right'], [78, 17, 'above']],
+};
+
+const get = id => document.getElementById(id);
+const board = get('board');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce), (update: slow)');
+const milestones = [...new Set(chats.flatMap(chat =>
+  chat.agents.flatMap(node => [node.start, node.finish])
+).filter(value => Number.isFinite(value)))].sort((left, right) => left - right);
+let view = 'focused';
+let chatIndex = 0;
+const selectedAgents = chats.map(() => 0);
+let elapsed = 8100;
+let playback = 'preview';
+let frameId = null;
+let animationStart = 0;
+let lastMilestone = -1;
+let displayedSecond = -1;
+
+function statusFor(node) {
+  if (elapsed < node.start) return 'Pending';
+  return elapsed >= node.finish ? 'Complete' : 'Running';
+}
+
+function textCount(count, singular, plural = singular + 's') {
+  return count + ' ' + (count === 1 ? singular : plural);
+}
+
+function starfield(seed) {
+  // The scatter is deterministic and painted once per card.
+  let state = seed;
+  const random = () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const dots = [];
+  for (let index = 0; index < 220; index++) {
+    const cluster = index > 90;
+    const distance = random();
+    const x = cluster ? (distance * 470 + random() * 240 - 95) : random() * 1000;
+    const y = cluster ? (569 - (distance * 280 + random() * 100)) : random() * 550;
+    const size = random();
+    const fill = cluster ? 'var(--cloud)' : '#c0dcec';
+    const opacity = cluster ? .08 + random() * .39 : .14 + random() * .49;
+    dots.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (.29 + size * size * 1.36).toFixed(2) + '" fill="' + fill + '" fill-opacity="' + opacity.toFixed(2) + '"/>');
+  }
+  return dots.join('');
+}
+
+function edgePath([x1, y1], [x2, y2]) {
+  const mid = (x1 + x2) / 2;
+  return 'M' + x1 + ',' + y1 + ' C' + mid + ',' + y1 + ' ' + mid + ',' + y2 + ' ' + x2 + ',' + y2;
+}
+
+function makeCard(chat, index) {
+  const topology = chat.agents.length === 1 ? 'solo'
+    : chat.agents.length === 2 ? 'pair'
+    : chat.agents[2].parent === 1 ? 'chain' : 'fork';
+  const coordinates = positions[topology];
+  const card = document.createElement('article');
+  card.className = 'chat';
+  card.dataset.chat = index;
+  card.dataset.tone = chat.tone;
+  card.setAttribute('aria-labelledby', 'chat-' + index);
+  card.innerHTML =
+    '<svg class="sky" aria-hidden="true" viewBox="0 0 1000 550" preserveAspectRatio="none"><use href="#orbit"/>' + starfield(index + 481) + '</svg>' +
+    '<button class="chat-title" type="button" aria-pressed="false" id="chat-' + index + '"><span class="chat-name">' + chat.name + '</span></button>' +
+    '<p class="branch-counts"></p><div class="chart"></div>';
+  const chart = card.querySelector('.chart');
+  const edges = chat.agents.map((node, nodeIndex) => {
+    if (node.parent === null) return '';
+    return '<path data-edge="' + nodeIndex + '" pathLength="1" d="' + edgePath(coordinates[node.parent], coordinates[nodeIndex]) + '" style="--tone:var(--' + models[node.model] + ')"/>';
+  }).join('');
+  chart.innerHTML = '<svg class="graph-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + edges + '</svg>';
+  chat.agents.forEach((node, nodeIndex) => {
+    const [x, y, label] = coordinates[nodeIndex];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'node';
+    button.dataset.node = nodeIndex;
+    button.dataset.model = node.model;
+    button.dataset.label = label;
+    button.dataset.solo = topology === 'solo';
+    button.style.cssText = '--x:' + x + '%;--y:' + y + '%;--tone:var(--' + models[node.model] + ')';
+    button.innerHTML = '<svg class="star" viewBox="-28 -28 56 56" aria-hidden="true">' +
+      '<circle class="halo" r="17"/><circle class="ring" r="22"/><circle class="selection-ring" r="27"/>' +
+      '<use class="shine" href="#four-point-star"/><use class="nucleus" href="#four-point-star" transform="scale(.57)"/>' +
+      '</svg><span class="marker" aria-hidden="true"></span>' +
+      '<span class="node-label" aria-hidden="true"><strong>' + node.assignment + '</strong><small>' + node.model + ' · ' + node.effort + '</small></span>';
+    chart.append(button);
+  });
+  board.append(card);
+  return {
+    card,
+    title: card.querySelector('.chat-title'),
+    counts: card.querySelector('.branch-counts'),
+    nodes: [...card.querySelectorAll('.node')],
+    edges: [null, ...card.querySelectorAll('[data-edge]')],
+  };
+}
+
+const cards = chats.map(makeCard);
+
+function shown(index) {
+  return view === 'busy' || index === chatIndex || index < 3 && (chatIndex < 3 || index < 2);
+}
+
+function renderDetails() {
+  const node = chats[chatIndex].agents[selectedAgents[chatIndex]];
+  get('assignment').textContent = node.assignment;
+  get('model').textContent = node.model;
+  get('effort').textContent = node.effort;
+  const status = statusFor(node);
+  get('status').dataset.status = status;
+  get('status').textContent = statusGlyphs[status] + ' ' + status;
+  get('parent').textContent = node.parent === null ? 'None · Chat root' : chats[chatIndex].agents[node.parent].assignment;
+}
+
+function renderSelection() {
+  board.dataset.mode = view;
+  get('focused').setAttribute('aria-pressed', view === 'focused');
+  get('busy').setAttribute('aria-pressed', view === 'busy');
+  cards.forEach(({ card, title, nodes }, index) => {
+    const isSelected = index === chatIndex;
+    card.hidden = !shown(index);
+    card.style.order = view === 'focused' && isSelected ? -1 : index;
+    card.classList.toggle('is-selected', isSelected);
+    title.setAttribute('aria-pressed', isSelected);
+    nodes.forEach((button, nodeIndex) =>
+      button.setAttribute('aria-pressed', isSelected && selectedAgents[index] === nodeIndex)
+    );
+  });
+  renderDetails();
+}
+
+function clearEffects() {
+  for (const item of board.querySelectorAll('.is-new')) item.classList.remove('is-new');
+}
+
+function updateBoard(animate = false, announce = false) {
+  let activeChats = 0;
+  cards.forEach(({ counts, nodes, edges, title }, index) => {
+    const chat = chats[index];
+    let running = false;
+    let direct = 0;
+    let grandchildren = 0;
+    chat.agents.forEach((node, nodeIndex) => {
+      const button = nodes[nodeIndex];
+      const edge = edges[nodeIndex];
+      const status = statusFor(node);
+      const visible = status !== 'Pending';
+      if (status === 'Running') running = true;
+      if (visible && node.parent === 0) direct++;
+      if (visible && node.parent !== null && node.parent !== 0) grandchildren++;
+      if (!visible && document.activeElement === button) title.focus({ preventScroll: true });
+      const appeared = visible && button.hidden;
+      button.hidden = !visible;
+      button.dataset.status = status;
+      button.title = node.assignment + ', ' + node.model + ' ' + node.effort + ', ' + status;
+      button.setAttribute('aria-label', button.title);
+      button.querySelector('.marker').textContent = statusGlyphs[status] || '';
+      button.classList.toggle('is-new', appeared && animate && shown(index));
+      if (edge) {
+        edge.toggleAttribute('hidden', !visible);
+        edge.classList.toggle('is-new', appeared && animate && shown(index));
+      }
+    });
+    if (chat.agents.length === 1) {
+      const soloStatus = statusFor(chat.agents[0]);
+      counts.textContent = 'Solo · ' + statusGlyphs[soloStatus] + ' ' + soloStatus;
+    } else {
+      counts.textContent = textCount(direct, 'direct agent') + '  ·  ' +
+        textCount(grandchildren, 'grandchild', 'grandchildren') +
+        (running ? '' : '  ·  ✓ Complete');
+    }
+    if (running && shown(index)) activeChats++;
+    if (statusFor(chat.agents[selectedAgents[index]]) === 'Pending') selectedAgents[index] = 0;
+  });
+  get('active-count').textContent = textCount(activeChats, 'active chat');
+  if (announce) {
+    get('announcement').textContent = get('active-count').textContent + '. ' +
+      chats[chatIndex].name + ', ' + cards[chatIndex].counts.textContent + '.';
+  }
+  renderSelection();
+}
+
+function select(index, nodeIndex = selectedAgents[index]) {
+  chatIndex = index;
+  selectedAgents[index] = nodeIndex;
+  updateBoard();
+}
+
+function setView(next) {
+  view = next;
+  updateBoard();
+}
+
+function renderTime() {
+  const seconds = Math.floor(elapsed / 1000);
+  const track = get('track');
+  if (!reducedMotion.matches || seconds !== displayedSecond) {
+    const progress = reducedMotion.matches ? seconds * 1000 : elapsed;
+    track.style.setProperty('--progress', (progress * 100 / duration).toFixed(2) + '%');
+  }
+  if (seconds === displayedSecond) return;
+  displayedSecond = seconds;
+  get('elapsed').textContent = '0:' + String(seconds).padStart(2, '0');
+  track.setAttribute('aria-valuenow', seconds);
+}
+
+function renderTransport() {
+  const labels = {
+    preview: ['Play', 'Preview'],
+    playing: ['Pause', 'Replaying'],
+    paused: ['Resume', 'Paused'],
+    complete: ['Replay', 'Replay complete'],
+  };
+  const [label, mode] = labels[playback];
+  get('transport-label').textContent = label;
+  get('mode').textContent = mode;
+  get('transport-icon').setAttribute('d', playback === 'playing'
+    ? 'M4 3h4v14H4z M12 3h4v14h-4z' : 'M5 2 17 10 5 18Z');
+}
+
+function cancelFrame() {
+  if (frameId !== null) cancelAnimationFrame(frameId);
+  frameId = null;
+}
+
+function step(timestamp) {
+  elapsed = Math.min(duration, timestamp - animationStart);
+  renderTime();
+  const milestone = milestones.findLastIndex(value => value <= elapsed);
+  if (milestone !== lastMilestone) {
+    lastMilestone = milestone;
+    updateBoard(!reducedMotion.matches, true);
+  }
+  if (elapsed < duration) {
+    frameId = requestAnimationFrame(step);
+  } else {
+    frameId = null;
+    playback = 'complete';
+    clearEffects();
+    renderTransport();
+  }
+}
+
+function play(restart) {
+  cancelFrame();
+  clearEffects();
+  if (restart) {
+    elapsed = 0;
+    lastMilestone = -1;
+    updateBoard();
+    renderTime();
+  }
+  playback = 'playing';
+  animationStart = performance.now() - elapsed;
+  renderTransport();
+  frameId = requestAnimationFrame(step);
+}
+
+function pause() {
+  cancelFrame();
+  clearEffects();
+  playback = 'paused';
+  renderTransport();
+}
+
+board.addEventListener('click', event => {
+  const card = event.target.closest('[data-chat]');
+  if (!card) return;
+  const node = event.target.closest('[data-node]');
+  const index = Number(card.dataset.chat);
+  select(index, node ? Number(node.dataset.node) : selectedAgents[index]);
+});
+get('focused').addEventListener('click', () => setView('focused'));
+get('busy').addEventListener('click', () => setView('busy'));
+get('restart').addEventListener('click', () => play(true));
+get('transport').addEventListener('click', () => {
+  if (playback === 'playing') pause();
+  else play(playback !== 'paused');
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && playback === 'playing') pause();
+});
+reducedMotion.addEventListener('change', () => {
+  if (reducedMotion.matches) clearEffects();
+  displayedSecond = -1;
+  renderTime();
+});
+
+updateBoard();
+renderTime();
+renderTransport();
+</script>
+</body>
+</html>
