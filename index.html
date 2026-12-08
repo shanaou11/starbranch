@@ -61,11 +61,20 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-left: auto; }
 .group { display: flex; align-items: center; background: #0c1622; border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 3px; }
-.group button, .replay { border: 1px solid transparent; border-radius: 8px; min-height: 38px; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.group button, .replay, .motion { border: 1px solid transparent; border-radius: 8px; min-height: 38px; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .group button { background: transparent; padding: 0 11px; color: var(--soft); }
 .group button:hover { background: #152435; }
 .group button[aria-pressed="true"] { color: var(--text); background: #1a3040; border-color: #385d6a; }
 .replay { padding: 0 13px; color: var(--mint); background: #0e282c; border-color: #5dbbb3; }
+.motion {
+  padding: 0 11px;
+  color: var(--soft);
+  background: #0c1622;
+  border-color: var(--border);
+}
+.motion[aria-pressed="true"] { color: var(--mint); border-color: #477f79; }
+.motion:hover:not(:disabled) { background: #152435; }
+.motion:disabled { cursor: default; }
 .replay:hover, .transport:hover { background: #194045; }
 .replay span { font-size: 20px; vertical-align: -.08em; margin-right: 4px; }
 .board { display: grid; gap: 13px; }
@@ -96,6 +105,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   min-height: clamp(510px, 65vh, 700px);
 }
 .board[data-mode="busy"] .chat { min-height: 170px; }
+.board[data-mode="busy"] .chat.is-expanded {
+  grid-column: 1 / -1;
+  min-height: clamp(390px, 58vh, 550px);
+}
 .sky, .graph-lines {
   position: absolute;
   width: 100%;
@@ -122,18 +135,53 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .chat-title::before { content: ''; background: var(--accent); width: 5px; height: 1em; margin-top: .08em; border-radius: 2px; flex: 0 0 auto; }
 .chat-title:hover .chat-name { color: var(--accent); }
 .chat-name { overflow-wrap: anywhere; }
-.branch-counts { color: var(--soft); margin: 7px 16px 0 35px; font-size: 13px; line-height: 1.3; }
+.chat-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 5px 16px 0 35px;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.3;
+}
+.branch-counts { margin: 0; }
+.chat-status { color: var(--mint); font-weight: 650; }
+.chat-status[data-running="true"] { color: var(--gold); }
+.expand {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 3px 8px;
+  min-height: 31px;
+  color: var(--soft);
+  background: #101c2a;
+  font-size: 12px;
+  font-weight: 650;
+}
+.expand:hover, .expand[aria-expanded="true"] { color: var(--mint); border-color: #477f79; }
 .board[data-mode="focused"] .is-selected .chat-title { font-size: clamp(26px, 3.2vw, 47px); padding: 23px 24px 2px; }
 .board[data-mode="focused"] .is-selected .chat-title::before { width: 7px; }
-.board[data-mode="focused"] .is-selected .branch-counts { font-size: clamp(15px, 1.4vw, 20px); margin-left: 43px; }
+.board[data-mode="focused"] .is-selected .chat-meta { font-size: clamp(15px, 1.4vw, 20px); margin-left: 43px; }
 .board[data-mode="busy"] .chat-title { font-size: clamp(17px, 1.6vw, 22px); }
 .chart { position: relative; flex: 1; min-height: 105px; margin: 0 13px; }
+.chat.is-expanded .chart { margin-top: 16px; }
 .graph-lines { overflow: visible; }
-.graph-lines path { fill: none; stroke: var(--tone); stroke-width: 1.65; vector-effect: non-scaling-stroke; opacity: .85; }
-.graph-lines path.is-new { animation: draw .7s ease-out both; }
-@keyframes draw {
-  from { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: .25; }
-  to { stroke-dasharray: 1; stroke-dashoffset: 0; opacity: .85; }
+.graph-lines path { fill: none; stroke: var(--tone); stroke-width: 1.65; opacity: .85; }
+.graph-lines .pulse {
+  opacity: 0;
+  stroke: color-mix(in srgb, var(--tone), white 62%);
+  stroke-width: 3.8;
+  stroke-linecap: round;
+  stroke-dasharray: .16 1.84;
+}
+.board[data-motion="active"] .is-expanded .connection[data-status="Running"] .pulse {
+  animation: branch-pulse 2s linear infinite;
+}
+@keyframes branch-pulse {
+  0% { stroke-dashoffset: .16; opacity: 0; }
+  19% { opacity: .98; }
+  80% { opacity: .98; }
+  100% { stroke-dashoffset: -1; opacity: 0; }
 }
 .node {
   --size: 38px;
@@ -162,11 +210,20 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .node .ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: .27; }
 .node .selection-ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: 0; }
 .node:hover .selection-ring, .node[aria-pressed="true"] .selection-ring { opacity: .87; }
-.node.is-new .star { animation: arrive .7s ease-out both; }
-@keyframes arrive {
-  from { opacity: .25; transform: scale(.65); }
-  52% { opacity: 1; transform: scale(1.12); }
-  to { opacity: 1; transform: scale(1); }
+.root-pulse {
+  fill: none;
+  stroke: currentColor;
+  opacity: 0;
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.board[data-motion="active"] .is-expanded .node[data-root="true"][data-status="Running"] .root-pulse {
+  animation: root-pulse 2s ease-in-out infinite;
+}
+@keyframes root-pulse {
+  0%, 100% { opacity: .18; transform: scale(.77); }
+  55% { opacity: .68; transform: scale(1.18); }
 }
 .marker {
   position: absolute;
@@ -184,6 +241,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   line-height: 1;
   font-weight: 700;
 }
+.node[data-status="Complete"] .marker { color: var(--mint); }
 .node-label {
   display: none;
   position: absolute;
@@ -195,15 +253,15 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .node-label strong { display: block; font-size: clamp(13px, 1.56vw, 22px); line-height: 1.14; letter-spacing: -.025em; }
 .node-label small { color: var(--soft); font-size: clamp(11px, 1.15vw, 15px); display: block; margin-top: 4px; }
-.board[data-mode="focused"] .is-selected .node { --size: 58px; }
-.board[data-mode="focused"] .is-selected .node[data-model="Astra"] { --size: 70px; }
-.board[data-mode="focused"] .is-selected .node-label { display: block; left: calc(50% + 31px); top: 50%; transform: translateY(-50%); }
-.board[data-mode="focused"] .is-selected .node[data-label="below"] .node-label { top: calc(50% + 37px); left: 50%; transform: translateX(-50%); text-align: center; }
-.board[data-mode="focused"] .is-selected .node[data-label="above"] .node-label { top: auto; bottom: calc(50% + 31px); left: 50%; transform: translateX(-50%); text-align: center; }
-.board[data-mode="focused"] .chat:not(.is-selected) .node[data-label="below"][data-solo="true"] .node-label { display: block; top: 100%; left: 50%; transform: translateX(-50%); text-align: center; }
-.board[data-mode="busy"] .node { --size: 30px; }
-.board[data-mode="busy"] .node[data-model="Astra"] { --size: 36px; }
-.board[data-mode="busy"] .marker { width: 15px; height: 15px; font-size: 9px; }
+.chat.is-expanded .node { --size: 58px; }
+.chat.is-expanded .node[data-model="Astra"] { --size: 70px; }
+.chat.is-expanded .node-label { display: block; left: calc(50% + 31px); top: 50%; transform: translateY(-50%); }
+.chat.is-expanded .node[data-label="below"] .node-label { top: calc(50% + 37px); left: 50%; transform: translateX(-50%); text-align: center; }
+.chat.is-expanded .node[data-label="above"] .node-label { top: auto; bottom: calc(50% + 31px); left: 50%; transform: translateX(-50%); text-align: center; }
+.board[data-mode="focused"] .chat:not(.is-expanded) .node[data-label="below"][data-solo="true"] .node-label { display: block; top: 100%; left: 50%; transform: translateX(-50%); text-align: center; }
+.board[data-mode="busy"] .chat:not(.is-expanded) .node { --size: 30px; }
+.board[data-mode="busy"] .chat:not(.is-expanded) .node[data-model="Astra"] { --size: 36px; }
+.board[data-mode="busy"] .chat:not(.is-expanded) .marker { width: 15px; height: 15px; font-size: 9px; }
 .inspector {
   display: grid;
   grid-template-columns: minmax(165px, 1.55fr) minmax(60px, .65fr) minmax(60px, .65fr) minmax(78px, .75fr) minmax(115px, 1fr);
@@ -247,6 +305,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .transport .icon svg { width: 19px; height: 19px; }
 #transport-label { font-size: 15px; font-weight: 700; min-width: 61px; }
+.play-hint { color: var(--soft); display: block; font-size: 11px; line-height: 1.4; }
 .track-wrap { padding-left: 18px; border-left: 1px solid var(--border); }
 .track {
   position: relative;
@@ -267,9 +326,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 @media (max-width: 1100px) {
   .board[data-mode="busy"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .board[data-mode="focused"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-  .board[data-mode="focused"] .is-selected .node { --size: 45px; }
-  .board[data-mode="focused"] .is-selected .node[data-model="Astra"] { --size: 53px; }
-  .board[data-mode="focused"] .is-selected .node-label { left: calc(50% + 23px); }
+  .chat.is-expanded .node { --size: 45px; }
+  .chat.is-expanded .node[data-model="Astra"] { --size: 53px; }
+  .chat.is-expanded .node-label { left: calc(50% + 23px); }
 }
 @media (max-width: 760px) {
   .top { column-gap: 13px; margin-bottom: 12px; }
@@ -278,6 +337,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .board[data-mode="focused"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
   .board[data-mode="focused"] .chat.is-selected { grid-column: 1 / -1; grid-row: auto; min-height: 375px; }
   .chat { min-height: 175px; }
+  .chat.is-expanded .chart { margin-top: 32px; }
   .board[data-mode="busy"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   main:has(.board[data-mode="busy"]) { display: flex; flex-direction: column; }
   .board[data-mode="busy"] ~ .inspector { position: sticky; top: 0; z-index: 3; order: -1; margin: 0 0 12px; }
@@ -292,19 +352,21 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .total { padding-left: 9px; font-size: 13px; }
   .demo { padding-inline: 7px; }
   .toolbar { width: 100%; justify-content: space-between; gap: 5px; }
-  .group button, .replay { font-size: 13px; padding-inline: 8px; }
+  .group button, .replay, .motion { font-size: 12px; padding-inline: 7px; }
   .chat-title { font-size: 17px; gap: 7px; padding-inline: 9px; }
-  .branch-counts { margin-left: 21px; font-size: 11px; }
+  .chat-meta { margin-left: 21px; font-size: 11px; }
   .board[data-mode="focused"] .is-selected .chat-title { padding-left: 14px; }
-  .board[data-mode="focused"] .is-selected .branch-counts { margin-left: 34px; }
-  .chart { margin: 0 4px; }
-  .board[data-mode="focused"] .is-selected .node-label { left: 50%; top: 100%; transform: translateX(-50%); text-align: center; }
-  .board[data-mode="focused"] .is-selected .node[data-label="below"] .node-label { top: 100%; }
-  .board[data-mode="focused"] .is-selected .node[data-label="above"] .node-label { top: auto; bottom: 100%; }
-  .board[data-mode="focused"] .is-selected .node-label strong { font-size: 12px; }
-  .board[data-mode="focused"] .is-selected .node-label small { margin-top: 1px; }
+  .board[data-mode="focused"] .is-selected .chat-meta { margin-left: 34px; }
+  .board[data-mode="busy"] .chat-title { padding-inline: 9px; }
+  .chart { margin: 0 4px; container-type: inline-size; }
+  .chat.is-expanded .node-label { left: 50%; top: 100%; transform: translateX(-50%); text-align: center; max-width: calc(var(--label-limit) - 8px); text-wrap: balance; overflow-wrap: anywhere; }
+  .chat.is-expanded .node[data-label="below"] .node-label { top: 100%; }
+  .chat.is-expanded .node[data-label="above"] .node-label { top: auto; bottom: 100%; }
+  .chat.is-expanded .node-label strong { font-size: 12px; }
+  .chat.is-expanded .node-label small { margin-top: 1px; }
   .inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .timeline { grid-template-columns: auto minmax(0, 1fr); }
+  .play-hint { max-width: 76px; }
   .mode { grid-column: 2; }
 }
 @media (prefers-reduced-motion: reduce), (update: slow) {
@@ -336,6 +398,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         <button type="button" id="focused" aria-pressed="true">Focused <span aria-hidden="true">·</span> 3</button>
         <button type="button" id="busy" aria-pressed="false">Busy <span aria-hidden="true">·</span> 12</button>
       </div>
+      <button type="button" class="motion" id="motion" aria-label="Motion" aria-pressed="true">Motion on</button>
       <button type="button" class="replay" id="restart" aria-label="Replay from the beginning"><span aria-hidden="true">↻</span>Replay</button>
     </div>
   </header>
@@ -351,14 +414,16 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     <section class="timeline" aria-label="Demo timeline">
       <button type="button" class="transport" id="transport">
         <span class="icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path id="transport-icon" d="M5 2 17 10 5 18Z"/></svg></span>
-        <span id="transport-label">Play</span>
+        <span><span id="transport-label">Play</span><small class="play-hint" id="play-hint">Watch the branches pulse</small></span>
       </button>
       <div class="track-wrap">
         <div class="track" id="track" role="progressbar" aria-label="Replay progress" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0">
           <span class="tick" style="left:13.33%;--tick:var(--gold)"></span>
           <span class="tick" style="left:28.67%;--tick:var(--teal)"></span>
           <span class="tick" style="left:42.67%;--tick:var(--rose)"></span>
+          <span class="tick" style="left:60%;--tick:var(--gold)"></span>
           <span class="tick" style="left:65.33%;--tick:var(--mint)"></span>
+          <span class="tick" style="left:75.33%;--tick:var(--rose)"></span>
         </div>
         <div class="times" aria-hidden="true"><span id="elapsed">0:00</span><span>0:15</span></div>
       </div>
@@ -389,9 +454,9 @@ const chats = [
     tone: 'teal',
     agents: [
       agent('Coordinate review', 'Astra', 'Medium', null, 0, 15000),
-      agent('Check form recovery', 'Sol', 'Medium', 0, 2000, 13000),
+      agent('Check form recovery', 'Sol', 'Medium', 0, 2000, 9000),
       agent('Verify layout', 'Terra', 'Low', 0, 4300, 11800),
-      agent('Test draft restore', 'Luna', 'Low', 1, 6400, 8300),
+      agent('Test draft restore', 'Luna', 'Low', 1, 6400, 11300),
     ],
   },
   {
@@ -462,10 +527,12 @@ const milestones = [...new Set(chats.flatMap(chat =>
 ).filter(value => Number.isFinite(value)))].sort((left, right) => left - right);
 let view = 'focused';
 let chatIndex = 0;
+let busyExpansion = null;
+let motionEnabled = true;
 const selectedAgents = chats.map(() => 0);
 let elapsed = 8100;
 let playback = 'preview';
-let frameId = null;
+let tickId = null;
 let animationStart = 0;
 let lastMilestone = -1;
 let displayedSecond = -1;
@@ -500,10 +567,25 @@ function starfield(seed) {
   return dots.join('');
 }
 
-function edgePath([x1, y1], [x2, y2]) {
+function edgePath(source, target, width, height) {
+  const [x1, y1] = [source[0] * width / 100, source[1] * height / 100];
+  const [x2, y2] = [target[0] * width / 100, target[1] * height / 100];
   const mid = (x1 + x2) / 2;
   return 'M' + x1 + ',' + y1 + ' C' + mid + ',' + y1 + ' ' + mid + ',' + y2 + ' ' + x2 + ',' + y2;
 }
+
+const graphSizes = new ResizeObserver(entries => {
+  for (const { target, contentRect: { width, height } } of entries) {
+    if (!width || !height) continue;
+    const index = Number(target.parentElement.dataset.chat);
+    const { edges, coordinates } = cards[index];
+    for (let nodeIndex = 1; nodeIndex < edges.length; nodeIndex++) {
+      const parent = chats[index].agents[nodeIndex].parent;
+      const curve = edgePath(coordinates[parent], coordinates[nodeIndex], width, height);
+      for (const path of edges[nodeIndex].children) path.setAttribute('d', curve);
+    }
+  }
+});
 
 function makeCard(chat, index) {
   const topology = chat.agents.length === 1 ? 'solo'
@@ -518,13 +600,16 @@ function makeCard(chat, index) {
   card.innerHTML =
     '<svg class="sky" aria-hidden="true" viewBox="0 0 1000 550" preserveAspectRatio="none"><use href="#orbit"/>' + starfield(index + 481) + '</svg>' +
     '<button class="chat-title" type="button" aria-pressed="false" id="chat-' + index + '"><span class="chat-name">' + chat.name + '</span></button>' +
-    '<p class="branch-counts"></p><div class="chart"></div>';
+    '<div class="chat-meta"><p class="branch-counts"></p><span class="chat-status"></span>' +
+    '<button class="expand" type="button" aria-expanded="false" aria-controls="chart-' + index + '">Expand</button></div>' +
+    '<div class="chart" id="chart-' + index + '"></div>';
   const chart = card.querySelector('.chart');
   const edges = chat.agents.map((node, nodeIndex) => {
     if (node.parent === null) return '';
-    return '<path data-edge="' + nodeIndex + '" pathLength="1" d="' + edgePath(coordinates[node.parent], coordinates[nodeIndex]) + '" style="--tone:var(--' + models[node.model] + ')"/>';
+    return '<g class="connection" data-edge="' + nodeIndex + '" style="--tone:var(--' + models[node.model] + ')">' +
+      '<path class="branch"/><path class="pulse" pathLength="1"/></g>';
   }).join('');
-  chart.innerHTML = '<svg class="graph-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + edges + '</svg>';
+  chart.innerHTML = '<svg class="graph-lines" aria-hidden="true">' + edges + '</svg>';
   chat.agents.forEach((node, nodeIndex) => {
     const [x, y, label] = coordinates[nodeIndex];
     const button = document.createElement('button');
@@ -533,20 +618,26 @@ function makeCard(chat, index) {
     button.dataset.node = nodeIndex;
     button.dataset.model = node.model;
     button.dataset.label = label;
+    button.dataset.root = node.parent === null;
     button.dataset.solo = topology === 'solo';
-    button.style.cssText = '--x:' + x + '%;--y:' + y + '%;--tone:var(--' + models[node.model] + ')';
+    button.style.cssText = '--x:' + x + '%;--y:' + y + '%;--label-limit:' + 2 * Math.min(x, 100 - x) + 'cqi;--tone:var(--' + models[node.model] + ')';
     button.innerHTML = '<svg class="star" viewBox="-28 -28 56 56" aria-hidden="true">' +
       '<circle class="halo" r="17"/><circle class="ring" r="22"/><circle class="selection-ring" r="27"/>' +
+      (node.parent === null ? '<circle class="root-pulse" r="22"/>' : '') +
       '<use class="shine" href="#four-point-star"/><use class="nucleus" href="#four-point-star" transform="scale(.57)"/>' +
       '</svg><span class="marker" aria-hidden="true"></span>' +
       '<span class="node-label" aria-hidden="true"><strong>' + node.assignment + '</strong><small>' + node.model + ' · ' + node.effort + '</small></span>';
     chart.append(button);
   });
   board.append(card);
+  if (chart.querySelector('.connection')) graphSizes.observe(chart);
   return {
     card,
+    coordinates,
     title: card.querySelector('.chat-title'),
     counts: card.querySelector('.branch-counts'),
+    status: card.querySelector('.chat-status'),
+    expand: card.querySelector('.expand'),
     nodes: [...card.querySelectorAll('.node')],
     edges: [null, ...card.querySelectorAll('[data-edge]')],
   };
@@ -573,12 +664,18 @@ function renderSelection() {
   board.dataset.mode = view;
   get('focused').setAttribute('aria-pressed', view === 'focused');
   get('busy').setAttribute('aria-pressed', view === 'busy');
-  cards.forEach(({ card, title, nodes }, index) => {
+  cards.forEach(({ card, title, expand, nodes }, index) => {
     const isSelected = index === chatIndex;
+    const isExpanded = view === 'focused' ? isSelected : index === busyExpansion;
     card.hidden = !shown(index);
     card.style.order = view === 'focused' && isSelected ? -1 : index;
     card.classList.toggle('is-selected', isSelected);
+    card.classList.toggle('is-expanded', isExpanded);
     title.setAttribute('aria-pressed', isSelected);
+    expand.hidden = view !== 'busy';
+    expand.setAttribute('aria-expanded', isExpanded);
+    expand.textContent = isExpanded ? 'Collapse' : 'Expand';
+    expand.setAttribute('aria-label', expand.textContent + ' ' + chats[index].name);
     nodes.forEach((button, nodeIndex) =>
       button.setAttribute('aria-pressed', isSelected && selectedAgents[index] === nodeIndex)
     );
@@ -586,15 +683,11 @@ function renderSelection() {
   renderDetails();
 }
 
-function clearEffects() {
-  for (const item of board.querySelectorAll('.is-new')) item.classList.remove('is-new');
-}
-
-function updateBoard(animate = false, announce = false) {
+function updateBoard(announce = false) {
   let activeChats = 0;
-  cards.forEach(({ counts, nodes, edges, title }, index) => {
+  cards.forEach(({ counts, status: summary, nodes, edges, title }, index) => {
     const chat = chats[index];
-    let running = false;
+    let running = 0;
     let direct = 0;
     let grandchildren = 0;
     chat.agents.forEach((node, nodeIndex) => {
@@ -602,48 +695,44 @@ function updateBoard(animate = false, announce = false) {
       const edge = edges[nodeIndex];
       const status = statusFor(node);
       const visible = status !== 'Pending';
-      if (status === 'Running') running = true;
+      if (status === 'Running') running++;
       if (visible && node.parent === 0) direct++;
       if (visible && node.parent !== null && node.parent !== 0) grandchildren++;
       if (!visible && document.activeElement === button) title.focus({ preventScroll: true });
-      const appeared = visible && button.hidden;
       button.hidden = !visible;
       button.dataset.status = status;
       button.title = node.assignment + ', ' + node.model + ' ' + node.effort + ', ' + status;
       button.setAttribute('aria-label', button.title);
       button.querySelector('.marker').textContent = statusGlyphs[status] || '';
-      button.classList.toggle('is-new', appeared && animate && shown(index));
       if (edge) {
         edge.toggleAttribute('hidden', !visible);
-        edge.classList.toggle('is-new', appeared && animate && shown(index));
+        edge.dataset.status = status;
       }
     });
-    if (chat.agents.length === 1) {
-      const soloStatus = statusFor(chat.agents[0]);
-      counts.textContent = 'Solo · ' + statusGlyphs[soloStatus] + ' ' + soloStatus;
-    } else {
-      counts.textContent = textCount(direct, 'direct agent') + '  ·  ' +
-        textCount(grandchildren, 'grandchild', 'grandchildren') +
-        (running ? '' : '  ·  ✓ Complete');
-    }
+    counts.textContent = chat.agents.length === 1 ? 'Solo'
+      : textCount(direct, 'direct agent') + '  ·  ' + textCount(grandchildren, 'grandchild', 'grandchildren');
+    summary.textContent = running ? '• ' + running + ' running' : '✓ Done';
+    summary.dataset.running = running > 0;
     if (running && shown(index)) activeChats++;
     if (statusFor(chat.agents[selectedAgents[index]]) === 'Pending') selectedAgents[index] = 0;
   });
   get('active-count').textContent = textCount(activeChats, 'active chat');
   if (announce) {
     get('announcement').textContent = get('active-count').textContent + '. ' +
-      chats[chatIndex].name + ', ' + cards[chatIndex].counts.textContent + '.';
+      chats[chatIndex].name + ', ' + cards[chatIndex].counts.textContent + ', ' + cards[chatIndex].status.textContent + '.';
   }
   renderSelection();
 }
 
 function select(index, nodeIndex = selectedAgents[index]) {
+  if (index !== chatIndex) busyExpansion = null;
   chatIndex = index;
   selectedAgents[index] = nodeIndex;
   updateBoard();
 }
 
 function setView(next) {
+  if (view !== next) busyExpansion = null;
   view = next;
   updateBoard();
 }
@@ -651,12 +740,9 @@ function setView(next) {
 function renderTime() {
   const seconds = Math.floor(elapsed / 1000);
   const track = get('track');
-  if (!reducedMotion.matches || seconds !== displayedSecond) {
-    const progress = reducedMotion.matches ? seconds * 1000 : elapsed;
-    track.style.setProperty('--progress', (progress * 100 / duration).toFixed(2) + '%');
-  }
   if (seconds === displayedSecond) return;
   displayedSecond = seconds;
+  track.style.setProperty('--progress', (seconds * 100000 / duration).toFixed(2) + '%');
   get('elapsed').textContent = '0:' + String(seconds).padStart(2, '0');
   track.setAttribute('aria-valuenow', seconds);
 }
@@ -671,53 +757,71 @@ function renderTransport() {
   const [label, mode] = labels[playback];
   get('transport-label').textContent = label;
   get('mode').textContent = mode;
+  get('play-hint').hidden = playback !== 'preview' || !motionEnabled || reducedMotion.matches;
   get('transport-icon').setAttribute('d', playback === 'playing'
     ? 'M4 3h4v14H4z M12 3h4v14h-4z' : 'M5 2 17 10 5 18Z');
 }
 
-function cancelFrame() {
-  if (frameId !== null) cancelAnimationFrame(frameId);
-  frameId = null;
+function renderMotion() {
+  const allowed = motionEnabled && !reducedMotion.matches;
+  const button = get('motion');
+  button.setAttribute('aria-pressed', allowed);
+  button.textContent = allowed ? 'Motion on' : 'Motion off';
+  button.disabled = reducedMotion.matches;
+  button.title = reducedMotion.matches ? 'Motion is off because your system requests reduced motion' : '';
+  board.dataset.motion = allowed && playback === 'playing' && !document.hidden ? 'active' : 'off';
+  get('play-hint').hidden = playback !== 'preview' || !allowed;
 }
 
-function step(timestamp) {
-  elapsed = Math.min(duration, timestamp - animationStart);
+function cancelTick() {
+  clearTimeout(tickId);
+  tickId = null;
+}
+
+function syncReplay() {
+  elapsed = Math.min(duration, performance.now() - animationStart);
   renderTime();
   const milestone = milestones.findLastIndex(value => value <= elapsed);
   if (milestone !== lastMilestone) {
     lastMilestone = milestone;
-    updateBoard(!reducedMotion.matches, true);
-  }
-  if (elapsed < duration) {
-    frameId = requestAnimationFrame(step);
-  } else {
-    frameId = null;
-    playback = 'complete';
-    clearEffects();
-    renderTransport();
+    updateBoard(true);
   }
 }
 
+function step() {
+  tickId = null;
+  syncReplay();
+  if (elapsed >= duration) {
+    playback = 'complete';
+    renderTransport();
+    renderMotion();
+    return;
+  }
+  // Wake for the next displayed second or chat event. CSS handles only visible pulses.
+  const nextSecond = (Math.floor(elapsed / 1000) + 1) * 1000;
+  const nextMilestone = milestones[lastMilestone + 1] ?? duration;
+  tickId = setTimeout(step, Math.max(1, Math.ceil(Math.min(nextSecond, nextMilestone) - elapsed)));
+}
+
 function play(restart) {
-  cancelFrame();
-  clearEffects();
+  cancelTick();
   if (restart) {
     elapsed = 0;
     lastMilestone = -1;
-    updateBoard();
-    renderTime();
   }
   playback = 'playing';
   animationStart = performance.now() - elapsed;
   renderTransport();
-  frameId = requestAnimationFrame(step);
+  renderMotion();
+  step();
 }
 
 function pause() {
-  cancelFrame();
-  clearEffects();
-  playback = 'paused';
+  cancelTick();
+  syncReplay();
+  playback = elapsed >= duration ? 'complete' : 'paused';
   renderTransport();
+  renderMotion();
 }
 
 board.addEventListener('click', event => {
@@ -725,11 +829,22 @@ board.addEventListener('click', event => {
   if (!card) return;
   const node = event.target.closest('[data-node]');
   const index = Number(card.dataset.chat);
+  if (event.target.closest('.expand')) {
+    const wasExpanded = busyExpansion === index;
+    chatIndex = index;
+    busyExpansion = wasExpanded ? null : index;
+    updateBoard();
+    return;
+  }
   select(index, node ? Number(node.dataset.node) : selectedAgents[index]);
 });
 get('focused').addEventListener('click', () => setView('focused'));
 get('busy').addEventListener('click', () => setView('busy'));
 get('restart').addEventListener('click', () => play(true));
+get('motion').addEventListener('click', () => {
+  motionEnabled = !motionEnabled;
+  renderMotion();
+});
 get('transport').addEventListener('click', () => {
   if (playback === 'playing') pause();
   else play(playback !== 'paused');
@@ -737,15 +852,12 @@ get('transport').addEventListener('click', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && playback === 'playing') pause();
 });
-reducedMotion.addEventListener('change', () => {
-  if (reducedMotion.matches) clearEffects();
-  displayedSecond = -1;
-  renderTime();
-});
+reducedMotion.addEventListener('change', renderMotion);
 
 updateBoard();
 renderTime();
 renderTransport();
+renderMotion();
 </script>
 </body>
 </html>
