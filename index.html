@@ -102,7 +102,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .board[data-mode="focused"] .chat.is-selected {
   grid-column: 1;
   grid-row: span 2;
-  min-height: clamp(510px, 65vh, 700px);
+  min-height: clamp(510px, 61vh, 700px);
 }
 .board[data-mode="busy"] .chat { min-height: 170px; }
 .board[data-mode="busy"] .chat.is-expanded {
@@ -264,7 +264,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .board[data-mode="busy"] .chat:not(.is-expanded) .marker { width: 15px; height: 15px; font-size: 9px; }
 .inspector {
   display: grid;
-  grid-template-columns: minmax(165px, 1.55fr) minmax(60px, .65fr) minmax(60px, .65fr) minmax(78px, .75fr) minmax(115px, 1fr);
+  grid-template-columns: minmax(145px, 1.4fr) minmax(65px, .7fr) minmax(55px, .55fr) minmax(55px, .55fr) minmax(82px, .75fr) minmax(132px, 1.15fr);
   column-gap: 19px;
   row-gap: 10px;
   margin: 12px 0 0;
@@ -274,6 +274,14 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   background: #0c1622;
 }
 .inspector > div { min-width: 0; }
+.inspector .history {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+#agent-id { color: var(--soft); font-variant-numeric: tabular-nums; }
+#history { color: var(--soft); }
+#status[data-status="Pending"] { color: var(--soft); }
 .inspector dt { color: var(--dim); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 4px; }
 .inspector dd { margin: 0; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
 #assignment { font-weight: 650; }
@@ -319,6 +327,19 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .track::after { content: ''; position: absolute; height: 16px; width: 3px; left: var(--progress); top: -6px; transform: translateX(-50%); background: #fff; border-radius: 3px; box-shadow: 0 0 8px #d4ffff72; }
 .tick { position: absolute; top: 50%; width: 7px; height: 7px; border-radius: 50%; background: var(--tick); transform: translate(-50%, -50%); box-shadow: 0 0 8px var(--tick); }
 .times { display: flex; justify-content: space-between; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; background: repeating-linear-gradient(90deg, transparent 0 calc(8.333% - 1px), #466077 calc(8.333% - 1px) 8.333%) center top / 86% 4px no-repeat; padding-top: 1px; }
+.checkpoints {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  padding: 0 0 0 19px;
+  margin: 0;
+  list-style: none;
+  color: var(--soft);
+  font-size: 12px;
+}
+.checkpoints time { color: var(--dim); font-variant-numeric: tabular-nums; margin-right: 4px; }
+.checkpoints [aria-current="step"], .checkpoints [aria-current="step"] time { color: var(--rose); font-weight: 650; }
 .mode { justify-self: end; font-size: 12px; font-weight: 700; color: var(--mint); border: 1px solid #477f79; border-radius: 20px; padding: 5px 10px; white-space: nowrap; }
 .mode::before { content: ''; width: 6px; height: 6px; border-radius: 50%; display: inline-block; vertical-align: .08em; margin-right: 6px; background: currentColor; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -341,7 +362,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .board[data-mode="busy"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   main:has(.board[data-mode="busy"]) { display: flex; flex-direction: column; }
   .board[data-mode="busy"] ~ .inspector { position: sticky; top: 0; z-index: 3; order: -1; margin: 0 0 12px; }
-  .inspector { column-gap: 13px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .inspector { column-gap: 13px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .inspector > div:first-child { grid-column: 1 / -1; }
   .timeline { gap: 9px 11px; padding: 10px 11px; }
   .track-wrap { padding-left: 10px; }
@@ -367,7 +388,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .timeline { grid-template-columns: auto minmax(0, 1fr); }
   .play-hint { max-width: 76px; }
-  .mode { grid-column: 2; }
+  .timeline .mode { grid-column: 2; grid-row: 2; }
+  .checkpoints { grid-column: 1 / -1; padding-left: 0; }
 }
 @media (prefers-reduced-motion: reduce), (update: slow) {
   *, *::before, *::after { animation: none !important; }
@@ -406,28 +428,24 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     <section class="board" data-mode="focused" id="board" aria-label="Chat constellations"></section>
     <dl class="inspector" aria-label="Selected agent details">
       <div><dt>Assignment</dt><dd id="assignment"></dd></div>
+      <div><dt>Agent ID</dt><dd id="agent-id"></dd></div>
       <div><dt>Model</dt><dd id="model"></dd></div>
       <div><dt>Effort</dt><dd id="effort"></dd></div>
       <div><dt>Status</dt><dd id="status"></dd></div>
       <div><dt>Parent</dt><dd id="parent"></dd></div>
+      <div class="history"><dt>Completed assignments</dt><dd id="history"></dd></div>
     </dl>
     <section class="timeline" aria-label="Demo timeline">
       <button type="button" class="transport" id="transport">
         <span class="icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path id="transport-icon" d="M5 2 17 10 5 18Z"/></svg></span>
-        <span><span id="transport-label">Play</span><small class="play-hint" id="play-hint">Watch the branches pulse</small></span>
+        <span><span id="transport-label">Play</span><small class="play-hint" id="play-hint">Watch Luna return</small></span>
       </button>
       <div class="track-wrap">
-        <div class="track" id="track" role="progressbar" aria-label="Replay progress" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0">
-          <span class="tick" style="left:13.33%;--tick:var(--gold)"></span>
-          <span class="tick" style="left:28.67%;--tick:var(--teal)"></span>
-          <span class="tick" style="left:42.67%;--tick:var(--rose)"></span>
-          <span class="tick" style="left:60%;--tick:var(--gold)"></span>
-          <span class="tick" style="left:65.33%;--tick:var(--mint)"></span>
-          <span class="tick" style="left:75.33%;--tick:var(--rose)"></span>
-        </div>
-        <div class="times" aria-hidden="true"><span id="elapsed">0:00</span><span>0:15</span></div>
+        <div class="track" id="track" role="progressbar" aria-label="Replay progress" aria-valuemin="0" aria-valuemax="24" aria-valuenow="0"></div>
+        <div class="times" aria-hidden="true"><span id="elapsed">0:00</span><span id="duration">0:24</span></div>
       </div>
       <div class="mode" id="mode">Preview</div>
+      <ol class="checkpoints" id="checkpoints" aria-label="Luna replay milestones"></ol>
     </section>
     <p class="sr-only" id="announcement" aria-live="polite"></p>
   </main>
@@ -435,17 +453,29 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 <script>
 'use strict';
 
-const duration = 15000;
+const duration = 24000;
+const lunaFinished = 11300;
+const lunaReturns = 14000;
+const secondLunaStarts = 17200;
+const checkpoints = [
+  [lunaFinished, 'Luna-01 finishes'],
+  [lunaReturns, 'Luna-01 returns'],
+  [secondLunaStarts, 'Luna-02 spawns'],
+];
 const models = {
   Astra: 'violet',
   Sol: 'gold',
   Terra: 'teal',
   Luna: 'rose',
 };
-const statusGlyphs = { Running: '•', Complete: '✓' };
+const statusGlyphs = { Pending: '○', Running: '•', Complete: '✓' };
 
-function agent(assignment, model, effort, parent = null, start = 0, finish = Infinity) {
-  return { assignment, model, effort, parent, start, finish };
+function assignment(label, start = 0, finish = Infinity) {
+  return { label, start, finish };
+}
+
+function agent(id, model, effort, parent, ...assignments) {
+  return { id, model, effort, parent, assignments };
 }
 
 const chats = [
@@ -453,62 +483,74 @@ const chats = [
     name: 'Release review',
     tone: 'teal',
     agents: [
-      agent('Coordinate review', 'Astra', 'Medium', null, 0, 15000),
-      agent('Check form recovery', 'Sol', 'Medium', 0, 2000, 9000),
-      agent('Verify layout', 'Terra', 'Low', 0, 4300, 11800),
-      agent('Test draft restore', 'Luna', 'Low', 1, 6400, 11300),
+      agent('astra-01', 'Astra', 'Medium', null, assignment('Coordinate review', 0, duration)),
+      agent('sol-01', 'Sol', 'Medium', 'astra-01', assignment('Check form recovery', 2000, 9000)),
+      agent('terra-01', 'Terra', 'Low', 'astra-01', assignment('Verify layout', 4300, 11800)),
+      agent('luna-01', 'Luna', 'Low', 'sol-01',
+        assignment('Test draft restore', 6400, lunaFinished),
+        assignment('Check restore log', lunaReturns, 20700)),
+      agent('luna-02', 'Luna', 'Low', 'sol-01', assignment('Check export', secondLunaStarts, 21700)),
     ],
   },
   {
     name: 'Backup check',
     tone: 'gold',
-    agents: [agent('Verify backup', 'Sol', 'Low', null, 0, 9800)],
+    agents: [agent('sol-02', 'Sol', 'Low', null, assignment('Verify backup', 0, 9800))],
   },
   {
     name: 'Catalog review',
     tone: 'violet',
     agents: [
-      agent('Review catalog', 'Astra', 'Medium'),
-      agent('Check item names', 'Sol', 'Low', 0),
-      agent('Compare samples', 'Terra', 'Low', 1, 0, 0),
+      agent('astra-02', 'Astra', 'Medium', null, assignment('Review catalog')),
+      agent('sol-03', 'Sol', 'Low', 'astra-02', assignment('Check item names')),
+      agent('terra-02', 'Terra', 'Low', 'sol-03', assignment('Compare samples', 0, 0)),
     ],
   },
   {
     name: 'Landing page',
     tone: 'rose',
-    agents: [agent('Draft page', 'Terra', 'Medium'), agent('Review copy', 'Luna', 'Low', 0, 0, 0)],
+    agents: [
+      agent('terra-03', 'Terra', 'Medium', null, assignment('Draft page')),
+      agent('luna-03', 'Luna', 'Low', 'terra-03', assignment('Review copy', 0, 0)),
+    ],
   },
-  { name: 'Notes index', tone: 'teal', agents: [agent('Index notes', 'Luna', 'Low', null, 0, 0)] },
+  { name: 'Notes index', tone: 'teal', agents: [agent('luna-04', 'Luna', 'Low', null, assignment('Index notes', 0, 0))] },
   {
     name: 'Import preview',
     tone: 'violet',
-    agents: [agent('Review import', 'Astra', 'High'), agent('Check column mapping', 'Sol', 'Medium', 0)],
+    agents: [
+      agent('astra-03', 'Astra', 'High', null, assignment('Review import')),
+      agent('sol-04', 'Sol', 'Medium', 'astra-03', assignment('Check column mapping')),
+    ],
   },
-  { name: 'Weekly summary', tone: 'gold', agents: [agent('Draft summary', 'Sol', 'Medium')] },
+  { name: 'Weekly summary', tone: 'gold', agents: [agent('sol-05', 'Sol', 'Medium', null, assignment('Draft summary'))] },
   {
     name: 'Icon library',
     tone: 'teal',
     agents: [
-      agent('Evaluate icons', 'Terra', 'Medium'),
-      agent('Check sizes', 'Luna', 'Low', 0, 0, 0),
-      agent('Compare variants', 'Sol', 'Low', 0),
+      agent('terra-04', 'Terra', 'Medium', null, assignment('Evaluate icons')),
+      agent('luna-05', 'Luna', 'Low', 'terra-04', assignment('Check sizes', 0, 0)),
+      agent('sol-06', 'Sol', 'Low', 'terra-04', assignment('Compare variants')),
     ],
   },
-  { name: 'Help center', tone: 'rose', agents: [agent('Proofread help pages', 'Luna', 'Low', null, 0, 0)] },
+  { name: 'Help center', tone: 'rose', agents: [agent('luna-06', 'Luna', 'Low', null, assignment('Proofread help pages', 0, 0))] },
   {
     name: 'Search filters',
     tone: 'violet',
     agents: [
-      agent('Coordinate filter tests', 'Astra', 'Medium'),
-      agent('Test combinations', 'Sol', 'High', 0),
-      agent('Check mobile layout', 'Terra', 'Low', 0),
+      agent('astra-04', 'Astra', 'Medium', null, assignment('Coordinate filter tests')),
+      agent('sol-07', 'Sol', 'High', 'astra-04', assignment('Test combinations')),
+      agent('terra-05', 'Terra', 'Low', 'astra-04', assignment('Check mobile layout')),
     ],
   },
-  { name: 'Schedule notes', tone: 'gold', agents: [agent('Review schedule', 'Sol', 'Low', null, 0, 0)] },
+  { name: 'Schedule notes', tone: 'gold', agents: [agent('sol-08', 'Sol', 'Low', null, assignment('Review schedule', 0, 0))] },
   {
     name: 'Archive tidy-up',
     tone: 'teal',
-    agents: [agent('Inspect archive', 'Terra', 'Low'), agent('Check titles', 'Luna', 'Low', 0)],
+    agents: [
+      agent('terra-06', 'Terra', 'Low', null, assignment('Inspect archive')),
+      agent('luna-07', 'Luna', 'Low', 'terra-06', assignment('Check titles')),
+    ],
   },
 ];
 
@@ -516,30 +558,42 @@ const positions = {
   solo: [[50, 45, 'below']],
   pair: [[27, 52, 'below'], [71, 52, 'below']],
   chain: [[19, 55, 'below'], [50, 50, 'above'], [81, 46, 'below']],
-  fork: [[18, 56, 'below'], [49, 30, 'above'], [49, 75, 'right'], [78, 17, 'above']],
+  fork: [[18, 56, 'below'], [49, 30, 'above'], [49, 75, 'right'], [78, 17, 'above'], [78, 54, 'below']],
 };
 
 const get = id => document.getElementById(id);
 const board = get('board');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce), (update: slow)');
 const milestones = [...new Set(chats.flatMap(chat =>
-  chat.agents.flatMap(node => [node.start, node.finish])
+  chat.agents.flatMap(node => node.assignments.flatMap(work => [work.start, work.finish]))
 ).filter(value => Number.isFinite(value)))].sort((left, right) => left - right);
 let view = 'focused';
 let chatIndex = 0;
 let busyExpansion = null;
 let motionEnabled = true;
-const selectedAgents = chats.map(() => 0);
-let elapsed = 8100;
+const selectedAgents = chats.map((chat, index) => index === 0 ? 'luna-01' : chat.agents[0].id);
+let elapsed = lunaReturns;
 let playback = 'preview';
 let tickId = null;
 let animationStart = 0;
 let lastMilestone = -1;
 let displayedSecond = -1;
 
-function statusFor(node) {
-  if (elapsed < node.start) return 'Pending';
-  return elapsed >= node.finish ? 'Complete' : 'Running';
+function assignmentFor(node) {
+  return node.assignments.findLast(work => work.start <= elapsed) ?? node.assignments[0];
+}
+
+function statusFor(work) {
+  if (elapsed < work.start) return 'Pending';
+  return elapsed >= work.finish ? 'Complete' : 'Running';
+}
+
+function formatTime(time) {
+  return '0:' + String(Math.floor(time / 1000)).padStart(2, '0');
+}
+
+function agentLabel(node) {
+  return node.model === 'Luna' ? 'Luna-' + node.id.slice(5) : node.model;
 }
 
 function textCount(count, singular, plural = singular + 's') {
@@ -578,9 +632,9 @@ const graphSizes = new ResizeObserver(entries => {
   for (const { target, contentRect: { width, height } } of entries) {
     if (!width || !height) continue;
     const index = Number(target.parentElement.dataset.chat);
-    const { edges, coordinates } = cards[index];
+    const { edges, coordinates, parentIndices } = cards[index];
     for (let nodeIndex = 1; nodeIndex < edges.length; nodeIndex++) {
-      const parent = chats[index].agents[nodeIndex].parent;
+      const parent = parentIndices[nodeIndex];
       const curve = edgePath(coordinates[parent], coordinates[nodeIndex], width, height);
       for (const path of edges[nodeIndex].children) path.setAttribute('d', curve);
     }
@@ -590,8 +644,9 @@ const graphSizes = new ResizeObserver(entries => {
 function makeCard(chat, index) {
   const topology = chat.agents.length === 1 ? 'solo'
     : chat.agents.length === 2 ? 'pair'
-    : chat.agents[2].parent === 1 ? 'chain' : 'fork';
+    : chat.agents[2].parent === chat.agents[1].id ? 'chain' : 'fork';
   const coordinates = positions[topology];
+  const parentIndices = chat.agents.map(node => chat.agents.findIndex(candidate => candidate.id === node.parent));
   const card = document.createElement('article');
   card.className = 'chat';
   card.dataset.chat = index;
@@ -604,9 +659,9 @@ function makeCard(chat, index) {
     '<button class="expand" type="button" aria-expanded="false" aria-controls="chart-' + index + '">Expand</button></div>' +
     '<div class="chart" id="chart-' + index + '"></div>';
   const chart = card.querySelector('.chart');
-  const edges = chat.agents.map((node, nodeIndex) => {
+  const edges = chat.agents.map(node => {
     if (node.parent === null) return '';
-    return '<g class="connection" data-edge="' + nodeIndex + '" style="--tone:var(--' + models[node.model] + ')">' +
+    return '<g class="connection" data-edge="' + node.id + '" style="--tone:var(--' + models[node.model] + ')">' +
       '<path class="branch"/><path class="pulse" pathLength="1"/></g>';
   }).join('');
   chart.innerHTML = '<svg class="graph-lines" aria-hidden="true">' + edges + '</svg>';
@@ -615,7 +670,7 @@ function makeCard(chat, index) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'node';
-    button.dataset.node = nodeIndex;
+    button.dataset.node = node.id;
     button.dataset.model = node.model;
     button.dataset.label = label;
     button.dataset.root = node.parent === null;
@@ -626,7 +681,7 @@ function makeCard(chat, index) {
       (node.parent === null ? '<circle class="root-pulse" r="22"/>' : '') +
       '<use class="shine" href="#four-point-star"/><use class="nucleus" href="#four-point-star" transform="scale(.57)"/>' +
       '</svg><span class="marker" aria-hidden="true"></span>' +
-      '<span class="node-label" aria-hidden="true"><strong>' + node.assignment + '</strong><small>' + node.model + ' · ' + node.effort + '</small></span>';
+      '<span class="node-label" aria-hidden="true"><strong></strong><small>' + agentLabel(node) + ' · ' + node.effort + '</small></span>';
     chart.append(button);
   });
   board.append(card);
@@ -634,6 +689,7 @@ function makeCard(chat, index) {
   return {
     card,
     coordinates,
+    parentIndices,
     title: card.querySelector('.chat-title'),
     counts: card.querySelector('.branch-counts'),
     status: card.querySelector('.chat-status'),
@@ -650,14 +706,21 @@ function shown(index) {
 }
 
 function renderDetails() {
-  const node = chats[chatIndex].agents[selectedAgents[chatIndex]];
-  get('assignment').textContent = node.assignment;
+  const agents = chats[chatIndex].agents;
+  const node = agents.find(agent => agent.id === selectedAgents[chatIndex]);
+  const work = assignmentFor(node);
+  get('assignment').textContent = work.label;
+  get('agent-id').textContent = node.id;
   get('model').textContent = node.model;
   get('effort').textContent = node.effort;
-  const status = statusFor(node);
+  const status = statusFor(work);
   get('status').dataset.status = status;
   get('status').textContent = statusGlyphs[status] + ' ' + status;
-  get('parent').textContent = node.parent === null ? 'None · Chat root' : chats[chatIndex].agents[node.parent].assignment;
+  const parent = agents.find(agent => agent.id === node.parent);
+  get('parent').textContent = parent ? assignmentFor(parent).label + ' · ' + parent.id : 'None · Chat root';
+  const completed = node.assignments.filter(item => item.finish <= elapsed);
+  get('history').textContent = completed
+    .map(item => '✓ ' + item.label + ' · ' + formatTime(item.finish)).join('  /  ') || 'None yet';
 }
 
 function renderSelection() {
@@ -676,8 +739,8 @@ function renderSelection() {
     expand.setAttribute('aria-expanded', isExpanded);
     expand.textContent = isExpanded ? 'Collapse' : 'Expand';
     expand.setAttribute('aria-label', expand.textContent + ' ' + chats[index].name);
-    nodes.forEach((button, nodeIndex) =>
-      button.setAttribute('aria-pressed', isSelected && selectedAgents[index] === nodeIndex)
+    nodes.forEach(button =>
+      button.setAttribute('aria-pressed', isSelected && selectedAgents[index] === button.dataset.node)
     );
   });
   renderDetails();
@@ -687,21 +750,24 @@ function updateBoard(announce = false) {
   let activeChats = 0;
   cards.forEach(({ counts, status: summary, nodes, edges, title }, index) => {
     const chat = chats[index];
+    const rootId = chat.agents[0].id;
     let running = 0;
     let direct = 0;
     let grandchildren = 0;
     chat.agents.forEach((node, nodeIndex) => {
       const button = nodes[nodeIndex];
       const edge = edges[nodeIndex];
-      const status = statusFor(node);
+      const work = assignmentFor(node);
+      const status = statusFor(work);
       const visible = status !== 'Pending';
       if (status === 'Running') running++;
-      if (visible && node.parent === 0) direct++;
-      if (visible && node.parent !== null && node.parent !== 0) grandchildren++;
+      if (visible && node.parent === rootId) direct++;
+      if (visible && node.parent !== null && node.parent !== rootId) grandchildren++;
       if (!visible && document.activeElement === button) title.focus({ preventScroll: true });
       button.hidden = !visible;
       button.dataset.status = status;
-      button.title = node.assignment + ', ' + node.model + ' ' + node.effort + ', ' + status;
+      button.querySelector('.node-label strong').textContent = work.label;
+      button.title = work.label + ', ' + agentLabel(node) + ' ' + node.effort + ', ' + status;
       button.setAttribute('aria-label', button.title);
       button.querySelector('.marker').textContent = statusGlyphs[status] || '';
       if (edge) {
@@ -714,20 +780,26 @@ function updateBoard(announce = false) {
     summary.textContent = running ? '• ' + running + ' running' : '✓ Done';
     summary.dataset.running = running > 0;
     if (running && shown(index)) activeChats++;
-    if (statusFor(chat.agents[selectedAgents[index]]) === 'Pending') selectedAgents[index] = 0;
   });
   get('active-count').textContent = textCount(activeChats, 'active chat');
+  const checkpoint = checkpoints.findLastIndex(([time]) => time <= elapsed);
+  [...get('checkpoints').children].forEach((item, index) => {
+    if (checkpoint === index) item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  });
   if (announce) {
-    get('announcement').textContent = get('active-count').textContent + '. ' +
+    const event = checkpoints[checkpoint];
+    const message = event ? event[1] + '. ' : '';
+    get('announcement').textContent = message + get('active-count').textContent + '. ' +
       chats[chatIndex].name + ', ' + cards[chatIndex].counts.textContent + ', ' + cards[chatIndex].status.textContent + '.';
   }
   renderSelection();
 }
 
-function select(index, nodeIndex = selectedAgents[index]) {
+function select(index, id = selectedAgents[index]) {
   if (index !== chatIndex) busyExpansion = null;
   chatIndex = index;
-  selectedAgents[index] = nodeIndex;
+  selectedAgents[index] = id;
   updateBoard();
 }
 
@@ -743,7 +815,7 @@ function renderTime() {
   if (seconds === displayedSecond) return;
   displayedSecond = seconds;
   track.style.setProperty('--progress', (seconds * 100000 / duration).toFixed(2) + '%');
-  get('elapsed').textContent = '0:' + String(seconds).padStart(2, '0');
+  get('elapsed').textContent = formatTime(elapsed);
   track.setAttribute('aria-valuenow', seconds);
 }
 
@@ -757,7 +829,7 @@ function renderTransport() {
   const [label, mode] = labels[playback];
   get('transport-label').textContent = label;
   get('mode').textContent = mode;
-  get('play-hint').hidden = playback !== 'preview' || !motionEnabled || reducedMotion.matches;
+  get('play-hint').hidden = playback !== 'preview';
   get('transport-icon').setAttribute('d', playback === 'playing'
     ? 'M4 3h4v14H4z M12 3h4v14h-4z' : 'M5 2 17 10 5 18Z');
 }
@@ -770,7 +842,6 @@ function renderMotion() {
   button.disabled = reducedMotion.matches;
   button.title = reducedMotion.matches ? 'Motion is off because your system requests reduced motion' : '';
   board.dataset.motion = allowed && playback === 'playing' && !document.hidden ? 'active' : 'off';
-  get('play-hint').hidden = playback !== 'preview' || !allowed;
 }
 
 function cancelTick() {
@@ -836,7 +907,7 @@ board.addEventListener('click', event => {
     updateBoard();
     return;
   }
-  select(index, node ? Number(node.dataset.node) : selectedAgents[index]);
+  select(index, node ? node.dataset.node : selectedAgents[index]);
 });
 get('focused').addEventListener('click', () => setView('focused'));
 get('busy').addEventListener('click', () => setView('busy'));
@@ -853,6 +924,21 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && playback === 'playing') pause();
 });
 reducedMotion.addEventListener('change', renderMotion);
+
+get('track').setAttribute('aria-valuemax', duration / 1000);
+get('duration').textContent = formatTime(duration);
+for (const [time, label] of checkpoints) {
+  const tick = document.createElement('span');
+  tick.className = 'tick';
+  tick.style.cssText = 'left:' + time * 100 / duration + '%;--tick:var(--rose)';
+  get('track').append(tick);
+  const item = document.createElement('li');
+  const stamp = document.createElement('time');
+  stamp.dateTime = 'PT' + time / 1000 + 'S';
+  stamp.textContent = formatTime(time);
+  item.append(stamp, label);
+  get('checkpoints').append(item);
+}
 
 updateBoard();
 renderTime();
