@@ -466,6 +466,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-detail-header { padding: 17px clamp(12px, 2vw, 23px); border-bottom: 1px solid var(--border); }
 .live-detail-header h3 { font-size: clamp(20px, 3vw, 31px); letter-spacing: -.025em; margin: 3px 0 7px; }
 .live-project-name { color: var(--mint); font-size: .86rem; font-weight: 650; }
+.live-model-line { display: block; color: var(--mint); font-size: .83rem; font-weight: 650; overflow-wrap: anywhere; }
+.live-detail-header .live-model-line { margin: -3px 0 8px; }
 .live-detail-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 13px; color: var(--soft); font-size: .91rem; }
 .live-status { color: #ced8e5; font-size: .78rem; font-weight: 650; }
 .live-status[data-status="running"] { color: var(--mint); }
@@ -640,22 +642,29 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   animation: live-pulse 2.6s ease-out infinite;
 }
 .live-space-node:focus-visible { z-index: 2; }
-.live-space-label { min-width: 0; text-shadow: 0 1px 4px #070d16, 0 0 8px #070d16; }
-.live-space-label strong, .live-space-label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live-space-label strong { font-size: .88rem; }
-.live-space-label small { color: var(--soft); font-size: .73rem; margin-top: 2px; }
+.live-space-label {
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: #0c1624ed;
+}
+.live-space-label strong { display: block; overflow-wrap: anywhere; font-size: .88rem; }
+.live-space-label .live-model-line { font-size: .75rem; margin-top: 2px; }
 .live-space-label .live-status { font-size: .71rem; }
 .live-space-fold {
+  flex-direction: column;
+  align-items: flex-start;
   min-height: 32px;
   max-width: min(var(--label-space), calc(100% - var(--x) + 12px));
   transform: translate(-12px, -50%);
   border: 1px solid #587385;
-  border-radius: 20px;
-  padding: 3px 9px;
+  border-radius: 12px;
+  padding: 5px 9px;
   background: #101d2a;
   color: var(--soft);
   font-size: .78rem;
 }
+.live-space-fold .live-pair-summary { margin-top: 3px; }
 .live-space-fold:hover { background: #193445; color: var(--text); }
 .live-side-skies, .live-other-skies { display: grid; gap: 12px; }
 .live-side-skies { grid-auto-rows: 1fr; }
@@ -677,6 +686,17 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-mini-title { font-size: clamp(.91rem, 1.35vw, 1.25rem); letter-spacing: -.02em; }
 .live-mini-details { color: var(--soft); font-size: .77rem; }
 .live-mini-details .live-status { display: block; margin: 3px 0; }
+.live-mini-agents { display: grid; gap: 3px; margin-top: 6px; }
+.live-mini-agent { display: flex; align-items: center; gap: 5px; }
+.live-mini-agent .live-star { flex: none; }
+.live-mini-agent .live-model-line { color: var(--soft); font-size: .77rem; }
+.live-subagent-label { color: var(--dim); font-size: .75rem; }
+.live-pair-summary { display: grid; gap: 4px; color: var(--soft); font-size: .77rem; line-height: 1.32; overflow-wrap: anywhere; }
+.live-pair-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; }
+.live-pair-group strong { color: var(--text); font-weight: 650; }
+.live-model-counts { min-width: 0; font-variant-numeric: tabular-nums; }
+.live-effort-count { display: inline-block; max-width: 100%; }
+.live-effort-count + .live-effort-count::before { content: '· '; color: var(--dim); }
 .live-mini-map { height: 82px; width: 100%; flex: 1 0 auto; min-height: 0; margin-block: 3px; }
 .live-sky-wall .live-empty { padding-inline: 16px; }
 @media (max-width: 1050px) {
@@ -693,8 +713,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .live-side-skies, .live-side-skies.is-busy, .live-other-skies { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .live-sky-mini { min-height: 135px; }
   .live-mini-map { max-height: 74px; }
-  .live-space-stage { min-width: var(--compact-width); }
-  .live-space-node, .live-space-fold { max-width: min(var(--compact-label), calc(100% - var(--x) + 12px)); }
+  .live-space-viewport { scrollbar-gutter: stable; }
+  .live-space-stage { min-width: 0; }
+  .live-space-node, .live-space-fold { max-width: calc(100% - var(--x) + 6px); }
 }
 @media (max-width: 460px) {
   .live-inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -785,6 +806,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         <header class="live-detail-header">
           <p class="live-project-name" id="live-focus-project"></p>
           <h3 id="live-focus-title">Waiting for chats</h3>
+          <p class="live-model-line" id="live-focus-model" hidden></p>
           <p class="live-detail-summary" id="live-focus-summary"></p>
         </header>
         <div id="live-space-viewport" class="live-space-viewport" tabindex="0" role="region" aria-label="Selected chat diagram"></div>
@@ -804,6 +826,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         <header class="live-detail-header">
           <p class="live-project-name" id="live-detail-project"></p>
           <h3 id="live-detail-title">Waiting for chats</h3>
+          <p class="live-model-line" id="live-detail-model" hidden></p>
           <p class="live-detail-summary" id="live-detail-summary"></p>
         </header>
         <div class="live-branches" id="live-branches"></div>
@@ -1376,6 +1399,7 @@ renderMotion();
   let staleTimer;
   let activeRequest;
   let inspecting = false;
+  let measuredNarrowWidth;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -1583,6 +1607,63 @@ renderMotion();
       new RegExp('(?:^|-)' + name + '(?:$|[-.])', 'i').test(model)) : null;
   }
 
+  function recordedText(value) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  function modelLabel(model) {
+    const match = /^gpt-(\d+(?:\.\d+)?)-(sol|astra|terra|luna)$/i.exec(model);
+    if (!match) return model || 'Model unknown';
+    return match[2][0].toUpperCase() + match[2].slice(1).toLowerCase() + ' ' + match[1];
+  }
+
+  function effortLabel(effort) {
+    return effort ? effort[0].toUpperCase() + effort.slice(1) : 'Effort unknown';
+  }
+
+  function pairLabel(node) {
+    return modelLabel(recordedText(node?.model)) + ' · ' + effortLabel(recordedText(node?.effort));
+  }
+
+  function setMainPair(id, chat) {
+    const label = get(id);
+    label.hidden = !chat;
+    label.textContent = chat ? pairLabel(chat.main) : '';
+  }
+
+  const effortOrder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+  function effortRank(effort) {
+    const index = effortOrder.indexOf(effort.toLowerCase());
+    return index < 0 ? effortOrder.length : index;
+  }
+
+  function pairSummary(members) {
+    const models = new Map();
+    for (const node of members) {
+      const model = recordedText(node.model);
+      const effort = recordedText(node.effort);
+      if (!models.has(model)) models.set(model, new Map());
+      const counts = models.get(model);
+      counts.set(effort, (counts.get(effort) ?? 0) + 1);
+    }
+    const summary = element('span', 'live-pair-summary');
+    const orderedModels = [...models.keys()].sort((a, b) => modelLabel(a).localeCompare(modelLabel(b), undefined, { numeric: true }));
+    for (const model of orderedModels) {
+      const group = element('span', 'live-pair-group');
+      const counts = element('span', 'live-model-counts');
+      const efforts = [...models.get(model)].sort(([a], [b]) =>
+        effortRank(a) - effortRank(b) || effortLabel(a).localeCompare(effortLabel(b)));
+      for (const [effort, count] of efforts) {
+        if (counts.childElementCount) counts.append(document.createTextNode(' '));
+        counts.append(element('span', 'live-effort-count', effortLabel(effort) + ' ×' + count));
+      }
+      group.append(element('strong', '', modelLabel(model)), counts);
+      summary.append(group);
+    }
+    return summary;
+  }
+
   function modelStar(model) {
     const star = element('span', 'live-star');
     const family = modelFamily(model);
@@ -1662,15 +1743,15 @@ renderMotion();
       const openFinished = opened?.has(foldKey(id, 'finished'));
       const openExtra = opened?.has(foldKey(id, 'extra'));
       const revealed = [];
-      let settled = 0;
-      let deferred = 0;
+      const settled = [];
+      const deferred = [];
       for (const child of children) {
         const sub = chat.branchInfo.get(child.id);
         const required = include.has(child.id);
         const revealFinished = sub.finished && (finished || openFinished);
         const revealExtra = !sub.finished && (extra || openExtra);
-        if (sub.finished && !finished && (!required || openFinished)) settled += sub.size;
-        if (!required && !sub.finished && !extra && (openExtra || free === 0)) deferred += sub.size;
+        if (sub.finished && !finished && (!required || openFinished)) settled.push(child);
+        if (!required && !sub.finished && !extra && (openExtra || free === 0)) deferred.push(child);
         if (!required && !revealFinished && !revealExtra) {
           if (sub.finished || free === 0) continue;
           free -= 1;
@@ -1681,11 +1762,11 @@ renderMotion();
         shown.add(child.id);
         queue.push({ item: branch, finished: revealFinished, extra: revealExtra });
       }
-      if (settled) item.children.push({
-        fold: { id, kind: 'finished', count: settled, expanded: Boolean(openFinished) }, children: [],
+      if (settled.length) item.children.push({
+        fold: { id, kind: 'finished', branches: settled, expanded: Boolean(openFinished) }, children: [],
       });
-      if (deferred) item.children.push({
-        fold: { id, kind: 'extra', count: deferred, expanded: Boolean(openExtra) }, children: [],
+      if (deferred.length) item.children.push({
+        fold: { id, kind: 'extra', branches: deferred, expanded: Boolean(openExtra) }, children: [],
       });
       item.children.push(...revealed);
     }
@@ -1694,7 +1775,6 @@ renderMotion();
 
   function layoutGraph(root) {
     const items = [];
-    let leaves = 0;
     let maxDepth = 0;
     function place(item, depth, parent) {
       item.depth = depth;
@@ -1702,32 +1782,63 @@ renderMotion();
       maxDepth = Math.max(maxDepth, depth);
       items.push(item);
       for (const child of item.children) place(child, depth + 1, item);
-      item.row = item.children.length
-        ? (item.children[0].row + item.children.at(-1).row) / 2
-        : leaves++;
     }
     for (const item of root.children) place(item, 0, null);
-    const width = Math.max(520, 190 + maxDepth * 190);
-    const height = Math.max(420, 74 * leaves + 72);
+    const width = Math.max(560, 250 + maxDepth * 205);
     const left = Math.min(91, width * .11);
-    const right = Math.min(157, width * .18);
+    const right = 180;
     const lane = maxDepth ? (width - left - right) / maxDepth : width;
-    for (const item of items) {
-      item.x = maxDepth ? (left + lane * item.depth) / width : .39;
-      item.y = (36 + (height - 72) * (item.row + .5) / leaves) / height;
-    }
-    const compact = Math.max(350, 120 + maxDepth * 146);
-    const labelWidth = Math.min(183, lane - 8);
-    const compactLabel = Math.min(131, lane * compact / width - 8);
-    return { items, width, height, compact, labelWidth, compactLabel };
+    for (const item of items) item.x = maxDepth ? (left + lane * item.depth) / width : .39;
+    const labelWidth = Math.min(190, lane - 8);
+    return { items, width, labelWidth };
   }
 
-  function makeLink(item, width, height, flow = false) {
-    const d = edgePath(
-      [item.parent.x * 100, item.parent.y * 100],
-      [item.x * 100, item.y * 100],
-      width, height,
-    );
+  function positionGraphRows(items, controls) {
+    const leaves = items.filter(item => !item.children.length);
+    const nodeSpacing = Math.max(74, ...items.filter(item => item.node).map(item =>
+      (controls?.get(item)?.offsetHeight ?? 0) + 14));
+    const spacing = leaves.map(item => Math.max(nodeSpacing, (controls?.get(item)?.offsetHeight ?? 0) + 14));
+    const contentHeight = spacing.reduce((sum, space) => sum + space, 0);
+    const height = Math.max(420, contentHeight + 72);
+    const extraSpacing = leaves.length ? (height - contentHeight - 72) / leaves.length : 0;
+    let row = 36;
+    for (let index = 0; index < leaves.length; index++) {
+      const size = spacing[index] + extraSpacing;
+      leaves[index].y = (row + size / 2) / height;
+      row += size;
+    }
+    for (let index = items.length - 1; index >= 0; index--) {
+      const { children } = items[index];
+      if (children.length) items[index].y = (children[0].y + children.at(-1).y) / 2;
+    }
+    return height;
+  }
+
+  function narrowIndent(depth) {
+    return 26 + Math.min(depth, 4) * 14;
+  }
+
+  function positionNarrowGraph(controls, width) {
+    let top = 14;
+    for (const [item, control] of controls) {
+      const size = control.offsetHeight;
+      item.x = narrowIndent(item.depth) / width;
+      item.y = top + size / 2;
+      top += size + 14;
+    }
+    for (const item of controls.keys()) item.y /= top;
+    return top;
+  }
+
+  function makeLink(item, width, height, flow = false, narrow = false) {
+    const source = item.parent;
+    const x = source.x * width;
+    const y = source.y * height;
+    const endX = item.x * width;
+    const endY = item.y * height;
+    const d = narrow
+      ? 'M ' + x + ' ' + y + ' V ' + endY + ' H ' + endX
+      : edgePath([source.x * 100, source.y * 100], [item.x * 100, item.y * 100], width, height);
     const className = flow ? 'live-space-flow' : 'live-space-link' + (item.active ? ' is-running' : '');
     const path = svgElement('path', { d, class: className, pathLength: 1 });
     const tone = modelTone(item.node);
@@ -1744,13 +1855,8 @@ renderMotion();
     selection.append(
       element('strong', '', node.label || 'Unnamed agent'),
       statusLabel(node.status),
-      element('span', '', [node.model, node.effort].filter(Boolean).join(' · ') || 'Model unknown'),
+      element('span', '', pairLabel(node)),
     );
-  }
-
-  function locationStyle(item, control) {
-    control.style.setProperty('--x', item.x * 100 + '%');
-    control.style.setProperty('--y', item.y * 100 + '%');
   }
 
   function makeGraphNode(item) {
@@ -1763,9 +1869,10 @@ renderMotion();
     const label = element('span', 'live-space-label');
     label.append(
       element('strong', '', node.label || 'Unnamed agent'),
+      element('span', 'live-model-line', pairLabel(node)),
       statusLabel(node.status),
     );
-    const spoken = [node.label || 'Unnamed agent', node.model, node.effort, statuses.get(statusKey(node.status))].filter(Boolean);
+    const spoken = [node.label || 'Unnamed agent', pairLabel(node), statuses.get(statusKey(node.status))];
     control.setAttribute('aria-label', spoken.join(', '));
     control.title = spoken.join(' · ');
     control.append(modelStar(node.model), label);
@@ -1775,9 +1882,18 @@ renderMotion();
   }
 
   function makeFold(chat, item, opened) {
-    const { id, kind, count, expanded } = item.fold;
+    const { id, kind, branches, expanded } = item.fold;
+    const count = branches.reduce((sum, node) => sum + chat.branchInfo.get(node.id).size, 0);
     const label = kind === 'finished' ? textCount(count, 'finished agent') : textCount(count, 'more agent');
-    const button = element('button', 'live-space-fold', expanded ? 'Fold ' + label : '+ ' + label);
+    const button = element('button', 'live-space-fold');
+    button.append(element('span', '', expanded ? 'Fold ' + label : '+ ' + label));
+    if (!expanded) {
+      const members = [...branches];
+      for (let index = 0; index < members.length; index++) {
+        members.push(...(chat.children.get(members[index].id) ?? []));
+      }
+      button.append(pairSummary(members));
+    }
     const key = foldKey(id, kind);
     button.type = 'button';
     button.dataset.fold = key;
@@ -1815,37 +1931,43 @@ renderMotion();
       nodeId = chat.main.id;
       renderInspector(chat);
     }
-    const { items, width, height, compact, labelWidth, compactLabel } = layoutGraph(root);
+    const { items, width, labelWidth } = layoutGraph(root);
+    const narrow = compactLayout.matches;
     const stage = element('div', 'live-space-stage');
     stage.style.setProperty('--diagram-width', width + 'px');
-    stage.style.setProperty('--compact-width', compact + 'px');
-    stage.style.setProperty('--diagram-height', height + 'px');
     stage.style.setProperty('--label-space', labelWidth + 'px');
-    stage.style.setProperty('--compact-label', compactLabel + 'px');
-    const lines = svgElement('svg', {
-      viewBox: '0 0 ' + width + ' ' + height, preserveAspectRatio: 'none',
-      class: 'live-space-lines', 'aria-hidden': 'true',
-    });
-    stage.append(drawBackdrop(), lines);
+    const controls = new Map();
     let refocus;
     for (const item of items) {
-      if (item.parent) {
-        lines.append(makeLink(item, width, height));
-        if (item.active) {
-          const flow = makeLink(item, width, height, true);
-          lines.append(flow);
-          visibleMotion.observe(flow);
-        }
-      }
       const control = item.node ? makeGraphNode(item) : makeFold(chat, item, opened);
-      locationStyle(item, control);
+      control.style.setProperty('--x', narrow ? narrowIndent(item.depth) + 'px' : item.x * 100 + '%');
       if ((hovered?.dataset.agentId && hovered.dataset.agentId === control.dataset.agentId) ||
           ((changedFold || hovered?.dataset.fold) && (changedFold || hovered.dataset.fold) === control.dataset.fold)) {
         refocus = control;
       }
+      controls.set(item, control);
       stage.append(control);
     }
     diagram.append(stage);
+    const stageWidth = narrow ? stage.clientWidth : width;
+    if (narrow) measuredNarrowWidth = diagram.clientWidth;
+    const height = narrow ? positionNarrowGraph(controls, stageWidth) : positionGraphRows(items, controls);
+    stage.style.setProperty('--diagram-height', height + 'px');
+    const lines = svgElement('svg', {
+      viewBox: '0 0 ' + stageWidth + ' ' + height, preserveAspectRatio: 'none',
+      class: 'live-space-lines', 'aria-hidden': 'true',
+    });
+    stage.prepend(drawBackdrop(), lines);
+    for (const [item, control] of controls) {
+      control.style.setProperty('--y', item.y * 100 + '%');
+      if (!item.parent) continue;
+      lines.append(makeLink(item, stageWidth, height, false, narrow));
+      if (item.active) {
+        const flow = makeLink(item, stageWidth, height, true, narrow);
+        lines.append(flow);
+        visibleMotion.observe(flow);
+      }
+    }
     diagram.scrollLeft = left;
     diagram.scrollTop = top;
     if (!sameChat) {
@@ -1874,10 +1996,26 @@ renderMotion();
       statusLabel(chat.status),
       element('span', '', relationshipSummary(...(chat.main ? agentCounts(chat, chat.main) : [0, 0]))),
     );
-    labels.append(element('strong', 'live-mini-title', chat.title), details);
+    labels.append(element('strong', 'live-mini-title', chat.title),
+      element('span', 'live-model-line', pairLabel(chat.main)), details);
+    const members = [...chat.nodes.values()].filter(node => node.id !== chat.main?.id);
+    if (members.length) {
+      const agents = element('span', 'live-mini-agents');
+      if (members.length <= 3) {
+        for (const node of members) {
+          const agent = element('span', 'live-mini-agent');
+          agent.append(modelStar(node.model), element('span', 'live-model-line', pairLabel(node)));
+          agents.append(agent);
+        }
+      } else {
+        agents.append(element('span', 'live-subagent-label', 'Subagents'), pairSummary(members));
+      }
+      labels.append(agents);
+    }
     const map = svgElement('svg', { class: 'live-mini-map', 'aria-hidden': 'true', viewBox: '-8 0 236 86' });
     const { root } = planGraph(chat, 8, null, null, true);
     const { items } = layoutGraph(root);
+    positionGraphRows(items);
     for (const item of items) {
       if (item.parent) map.append(makeLink(item, 220, 86));
     }
@@ -1912,6 +2050,7 @@ renderMotion();
     const focusedCard = document.activeElement?.dataset.liveChatId;
     get('live-focus-title').textContent = header?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
     get('live-focus-project').textContent = header ? projectName(header.project) : '';
+    setMainPair('live-focus-model', selection);
     const summary = get('live-focus-summary');
     summary.replaceChildren();
     if (selection) {
@@ -1985,6 +2124,7 @@ renderMotion();
     const header = chat ?? unavailable;
     get('live-detail-project').textContent = header ? projectName(header.project) : '';
     get('live-detail-title').textContent = header?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
+    setMainPair('live-detail-model', chat);
     get('live-detail-summary').replaceChildren();
     branches.replaceChildren();
     if (chat) {
@@ -2034,6 +2174,7 @@ renderMotion();
       const counts = chat.main ? agentCounts(chat, chat.main) : [0, 0];
       button.append(
         element('strong', '', chat.title),
+        element('span', 'live-model-line', pairLabel(chat.main)),
         element('span', 'live-chat-project', projectName(chat.project)),
         statusLabel(chat.status),
         element('span', 'live-chat-project', relationshipSummary(...counts)),
@@ -2203,6 +2344,15 @@ renderMotion();
     renderChats();
   });
   reducedMotion.addEventListener('change', renderLiveMotion);
+  compactLayout.addEventListener('change', () => {
+    if (live && !inspecting && selectedChat) renderDiagram(selectedChat);
+  });
+  const narrowResize = new ResizeObserver(() => {
+    if (compactLayout.matches && live && !inspecting && selectedChat && diagram.clientWidth !== measuredNarrowWidth) {
+      renderDiagram(selectedChat);
+    }
+  });
+  narrowResize.observe(diagram);
   get('live-follow').addEventListener('click', () => {
     manualChat = undefined;
     browsingPages = false;
