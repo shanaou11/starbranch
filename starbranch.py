@@ -24,7 +24,8 @@ SEED_LIMIT = 96
 CHAT_LIMIT = 12
 NODE_LIMIT = 64
 DEPTH_LIMIT = 32
-FRESH_SECONDS = 600
+FRESH_SECONDS = 90
+ITEM_LIMIT = 32
 CACHE_SECONDS = 2
 INDEX = Path(__file__).with_name("index.html")
 
@@ -52,6 +53,45 @@ TURN_SQL = """
     SELECT turn_id, status, started_at, completed_at FROM thread_turns
     WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT 1
 """
+ITEM_ACTIVITY_SQL = """
+    SELECT 1 FROM (
+        SELECT item_type, started_at_ms, completed_at_ms
+        FROM thread_items INDEXED BY idx_thread_items_by_turn_updated_page
+        WHERE thread_id = :thread AND turn_id = :turn
+        ORDER BY updated_at_ordinal DESC LIMIT :limit
+    )
+    WHERE item_type IN ('agentMessage', 'reasoning', 'commandExecution', 'mcpToolCall',
+                        'collabAgentToolCall', 'fileChange', 'webSearch', 'imageView')
+      AND (started_at_ms IS NULL OR (typeof(started_at_ms) = 'integer'
+           AND started_at_ms BETWEEN :turn_start AND :now))
+      AND (completed_at_ms IS NULL OR (typeof(completed_at_ms) = 'integer'
+           AND completed_at_ms BETWEEN coalesce(started_at_ms, :turn_start) AND :now))
+      AND coalesce(completed_at_ms, started_at_ms) >= :cutoff
+    LIMIT 1
+"""
+
+
+def turn_status(history, thread, turn, archived, now, item_activity):
+    if not turn:
+        return "unknown"
+    status = turn["status"]
+    if status in ("completed", "interrupted", "failed"):
+        return status
+    if status != "inProgress":
+        return "unknown"
+    started = turn["started_at"]
+    if (archived or turn["completed_at"] is not None or type(started) is not int
+            or not 0 < started <= now):
+        return "unconfirmed"
+    cutoff = now - FRESH_SECONDS
+    if started >= cutoff:
+        return "running"
+    if item_activity:
+        params = {"thread": thread, "turn": turn["turn_id"], "limit": ITEM_LIMIT,
+                  "turn_start": started * 1000, "now": now * 1000, "cutoff": cutoff * 1000}
+        if history.execute(ITEM_ACTIVITY_SQL, params).fetchone():
+            return "running"
+    return "unconfirmed"
 
 
 def iso(stamp):
@@ -101,8 +141,6 @@ class Snapshot:
         self.folder = folder
         self.key = secrets.token_bytes(32)
         self.lock = threading.Lock()
-        self.baseline = None
-        self.previous_poll = None
         self.cache = None
         self.cached_at = 0
 
@@ -118,22 +156,25 @@ class Snapshot:
             try:
                 with reader(self.folder / "state_5.sqlite") as state, reader(self.folder / "thread_history_1.sqlite") as history:
                     now = time.time()
-                    # A long polling gap, including sleep or a closed browser,
-                    # starts a fresh observation window.
-                    baseline = self.baseline
-                    if baseline is None or self.previous_poll is None or tick - self.previous_poll > 30:
-                        baseline = now
-                    result = self.collect(state, history, now, baseline)
+                    result = self.collect(state, history, now)
                 self.cache = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode()
                 self.cached_at = tick
-                self.baseline = baseline
-                self.previous_poll = tick
                 return self.cache
             except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
-                self.cache = self.baseline = self.previous_poll = None
+                self.cache = None
                 raise
 
-    def collect(self, state, history, now, baseline):
+    def collect(self, state, history, now):
+        # Older stores may have no item lifecycle columns or matching index.
+        # Prepare once per snapshot without executing or scanning any items.
+        try:
+            history.execute("EXPLAIN " + ITEM_ACTIVITY_SQL, dict.fromkeys(
+                ("thread", "turn", "limit", "turn_start", "now", "cutoff"), 0))
+            item_activity = True
+        except sqlite3.OperationalError as exc:
+            if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
+                raise
+            item_activity = False
         # Each seed query traverses an ordered index (rowid for new turns).
         # Resolve helper activity back to its root even if the root is old.
         turns = history.execute(
@@ -141,7 +182,9 @@ class Snapshot:
         )
         recent = {}
         for row in turns:
-            recent[row[0]] = max(recent.get(row[0], 0), row[1] or 0)
+            started = row[1]
+            stamp = started if type(started) is int and 0 < started <= now else 0
+            recent[row[0]] = max(recent.get(row[0], 0), stamp)
         updates = state.execute(
             "SELECT id, updated_at_ms FROM threads ORDER BY updated_at_ms DESC, id DESC LIMIT ?", (SEED_LIMIT,)
         )
@@ -224,15 +267,7 @@ class Snapshot:
                 else:
                     name = label(row["agent_nickname"]) or "Agent " + node_id[:5]
                 turn = history.execute(TURN_SQL, (raw,)).fetchone()
-                status = "unknown"
-                if turn:
-                    if turn["status"] == "inProgress":
-                        status = "unconfirmed"
-                        started = turn["started_at"]
-                        if iso(started) and baseline < started <= now and now - started <= FRESH_SECONDS:
-                            status = "running"
-                    elif turn["status"] in ("completed", "interrupted", "failed"):
-                        status = turn["status"]
+                status = turn_status(history, raw, turn, row["archived"], now, item_activity)
                 nodes.append({
                     "id": node_id, "parentId": self.alias("thread", parent) if parent else None,
                     "label": name, "model": label(row["model"]), "effort": label(row["reasoning_effort"]),
@@ -253,8 +288,8 @@ class Snapshot:
 
         scope = (f"Latest {SEED_LIMIT} turn entries, {SEED_LIMIT} updates and {CHAT_LIMIT} interactive chats across local projects. "
                  f"Up to {CHAT_LIMIT} unarchived root chats and {NODE_LIMIT} nodes each. "
-                 "Running means an open turn started during observation in the last 10 minutes. "
-                 "Earlier open turns are unconfirmed. Missing history shows as unknown.")
+                 f"A pulse means Codex recorded a start or execution activity for that open turn in the last {FRESH_SECONDS} seconds. "
+                 "An open turn with no recent evidence is unconfirmed and may still be working. Missing history shows as unknown.")
         if clipped:
             scope += " Some chats or branches are outside this snapshot."
         return {"observedAt": iso(now), "chats": chats, "scope": scope}
