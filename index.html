@@ -776,8 +776,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     <div class="live-filters">
       <label>Project <select id="live-project"><option value="all">All projects</option></select></label>
       <p id="live-list-count" class="live-list-count"></p>
+      <button type="button" class="motion" id="live-follow" hidden>Follow latest</button>
       <button type="button" class="motion live-inspect-toggle" id="live-inspect-toggle" aria-pressed="false" aria-controls="live-inspect">Inspect</button>
     </div>
+    <p class="live-notice" id="live-selection-notice" role="status" hidden></p>
     <section class="live-sky-wall" id="live-sky-wall" aria-label="Live chat constellations">
       <article class="live-sky-focus" aria-labelledby="live-focus-title">
         <header class="live-detail-header">
@@ -798,7 +800,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         </header>
         <div class="live-chat-list" id="live-chat-list"></div>
       </section>
-      <section class="live-constellation" id="live-detail" aria-labelledby="live-detail-title">
+      <section class="live-constellation" id="live-detail" tabindex="-1" aria-labelledby="live-detail-title">
         <header class="live-detail-header">
           <p class="live-project-name" id="live-detail-project"></p>
           <h3 id="live-detail-title">Waiting for chats</h3>
@@ -1350,6 +1352,7 @@ renderMotion();
   const svgNamespace = 'http://www.w3.org/2000/svg';
   const skyWall = get('live-sky-wall');
   const diagram = get('live-space-viewport');
+  const compactLayout = matchMedia('(max-width: 760px)');
   const folds = new Map();
   const visibleMotion = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) target.classList.toggle('is-visible', isIntersecting);
@@ -1360,9 +1363,11 @@ renderMotion();
   let lastObservation = null;
   let lastData = '';
   let liveChats = [];
-  let chatId = null;
+  let selectedChat;
+  let manualChat;
   let nodeId = null;
   let page = 0;
+  let browsingPages = false;
   let renderedPage = -1;
   let renderedProject = '';
   let state = 'connecting';
@@ -1413,7 +1418,33 @@ renderMotion();
     return textCount(direct, 'direct agent') + ' · ' + textCount(grandchildren, 'grandchild', 'grandchildren');
   }
 
-  function indexChat(chat) {
+  function activityTime(value, observed) {
+    const time = typeof value === 'string' && value.includes('T') ? Date.parse(value) : NaN;
+    return Number.isFinite(time) && time <= observed + 2000 ? time : -Infinity;
+  }
+
+  function compareActivity(a, b) {
+    return b.activity - a.activity || a.id.localeCompare(b.id);
+  }
+
+  function compareFocus(a, b) {
+    return Number(b.group === 0) - Number(a.group === 0) || compareActivity(a, b);
+  }
+
+  function stableChatOrder(chats) {
+    const previous = new Map(liveChats.map((chat, index) => [chat.id, { group: chat.group, index }]));
+    function position(chat) {
+      const entry = previous.get(chat.id);
+      return entry?.group === chat.group ? entry.index : Infinity;
+    }
+    return chats.sort((a, b) => a.group - b.group || position(a) - position(b) || compareActivity(a, b));
+  }
+
+  function inProject(chat, project) {
+    return project === 'all' || projectKey(chat.project) === project;
+  }
+
+  function indexChat(chat, observed) {
     const nodes = new Map();
     for (const node of chat.nodes) {
       if (node && typeof node.id === 'string' && node.id && !nodes.has(node.id)) nodes.set(node.id, node);
@@ -1465,24 +1496,51 @@ renderMotion();
       return branch;
     }
     for (const root of roots) summarize(root);
-    return { ...chat, title, project, nodes, parents, children, roots, main, branchInfo };
+    const group = chat.status === 'running' ? 0 : chat.status === 'unconfirmed' ? 1 : 2;
+    let activity = activityTime(group === 0 ? chat.lastRunningActivityAt : chat.lastActivityAt, observed);
+    if (activity === -Infinity) {
+      // Older collectors only expose turn timestamps. A running chat's most
+      // relevant timestamp belongs to a running member, at any depth.
+      for (const node of nodes.values()) {
+        if (group === 0 && node.status !== 'running') continue;
+        activity = Math.max(activity, activityTime(node.startedAt, observed), activityTime(node.completedAt, observed));
+      }
+    }
+    return { ...chat, title, project, nodes, parents, children, roots, main, branchInfo, group, activity };
   }
 
   function updateProjectOptions() {
     const previous = projectSelect.value;
-    const projects = [...new Set(liveChats.map(chat => chat.project))].sort((a, b) =>
-      projectName(a).localeCompare(projectName(b)));
-    const keys = ['all', ...projects.map(projectKey)];
+    const projects = new Map(liveChats.map(chat => [projectKey(chat.project), projectName(chat.project)]));
+    if (previous !== 'all' && !projects.has(previous)) {
+      projects.set(previous, projectSelect.selectedOptions[0].textContent);
+    }
+    const entries = [['all', 'All projects'], ...[...projects].sort((a, b) => a[1].localeCompare(b[1]))];
     const existing = [...projectSelect.options];
-    if (keys.length === existing.length && keys.every((key, index) => key === existing[index].value)) return;
-    projectSelect.replaceChildren(new Option('All projects', 'all'));
-    for (const project of projects) projectSelect.add(new Option(projectName(project), projectKey(project)));
-    if ([...projectSelect.options].some(option => option.value === previous)) projectSelect.value = previous;
+    if (entries.length === existing.length && entries.every(([key], index) => key === existing[index].value)) return;
+    projectSelect.replaceChildren(...entries.map(([key, label]) => new Option(label, key)));
+    projectSelect.value = previous;
+  }
+
+  function rememberChat(chat, agentId) {
+    manualChat = { id: chat.id, title: chat.title, project: chat.project, nodeId: agentId };
+  }
+
+  function selectChat(chat, target) {
+    rememberChat(chat, chat.id === selectedChat?.id ? nodeId : chat.main?.id ?? null);
+    renderChats();
+    if (target === diagram || compactLayout.matches) {
+      target.focus({ preventScroll: true });
+      if (compactLayout.matches) target.closest('article, section').scrollIntoView({ block: 'start' });
+    }
   }
 
   function selectAgent(id) {
+    const chat = selectedChat;
+    if (!chat) return;
+    rememberChat(chat, id);
+    get('live-follow').hidden = false;
     nodeId = id;
-    const chat = liveChats.find(item => item.id === chatId);
     for (const button of branches.querySelectorAll('.live-agent')) {
       button.setAttribute('aria-pressed', button.dataset.agentId === id);
     }
@@ -1745,8 +1803,7 @@ renderMotion();
     visibleMotion.disconnect();
     diagram.replaceChildren();
     if (!chat?.main) {
-      const message = chat ? 'No agents observed for this chat.'
-        : lastObservation ? 'No chats observed.' : 'Waiting for the local collector.';
+      const message = chat ? 'No agents observed for this chat.' : emptyChatMessage();
       diagram.append(element('p', 'live-empty', message));
       renderFocusSelection(chat);
       return;
@@ -1791,9 +1848,12 @@ renderMotion();
     diagram.append(stage);
     diagram.scrollLeft = left;
     diagram.scrollTop = top;
-    if (!sameChat && height > diagram.clientHeight) {
-      const selected = items.find(item => item.node?.status === 'running') ?? items.find(item => item.node?.id === nodeId);
-      if (selected) diagram.scrollTop = Math.max(0, selected.y * height - diagram.clientHeight / 2);
+    if (!sameChat) {
+      const target = items.find(item => item.node?.status === 'running') ?? items.find(item => item.node?.id === nodeId);
+      if (target) {
+        diagram.scrollTop = Math.max(0, target.y * height - diagram.clientHeight / 2);
+        diagram.scrollLeft = Math.max(0, target.x * stage.clientWidth - diagram.clientWidth / 2);
+      }
     }
     if (refocus) {
       refocus.focus({ preventScroll: true });
@@ -1835,21 +1895,23 @@ renderMotion();
       map.append(star);
     }
     button.append(labels, map);
-    button.addEventListener('click', () => {
-      chatId = chat.id;
-      nodeId = chat.main?.id ?? null;
-      renderChats();
-      diagram.focus({ preventScroll: true });
-    });
+    button.addEventListener('click', () => selectChat(chat, diagram));
     return button;
   }
 
-  function renderSky(selection, visible) {
+  function emptyChatMessage() {
+    if (!lastObservation) return 'Waiting for the local collector.';
+    return projectSelect.value === 'all' ? 'No chats observed.' : 'No chats observed in this project.';
+  }
+
+  function renderSky(selection, unavailable, visible) {
     if (inspecting) return;
     const side = get('live-side-skies');
     const others = get('live-other-skies');
-    get('live-focus-title').textContent = selection?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
-    get('live-focus-project').textContent = selection ? projectName(selection.project) : '';
+    const header = selection ?? unavailable;
+    const focusedCard = document.activeElement?.dataset.liveChatId;
+    get('live-focus-title').textContent = header?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
+    get('live-focus-project').textContent = header ? projectName(header.project) : '';
     const summary = get('live-focus-summary');
     summary.replaceChildren();
     if (selection) {
@@ -1858,7 +1920,14 @@ renderMotion();
         document.createTextNode(relationshipSummary(...(selection.main ? agentCounts(selection, selection.main) : [0, 0]))),
       );
     }
-    renderDiagram(selection);
+    if (unavailable) {
+      visibleMotion.disconnect();
+      diagram.dataset.chatId = '';
+      diagram.replaceChildren();
+      renderFocusSelection();
+    } else {
+      renderDiagram(selection);
+    }
     const remaining = visible.filter(chat => chat.id !== selection?.id);
     const sideCount = remaining.length > 2 ? 4 : 2;
     side.replaceChildren(...remaining.slice(0, sideCount).map(previewChat));
@@ -1867,6 +1936,12 @@ renderMotion();
     side.classList.toggle('is-busy', remaining.length > 2);
     others.hidden = remaining.length <= sideCount;
     skyWall.classList.toggle('is-solo', !remaining.length);
+    if (focusedCard && selection?.id === focusedCard) {
+      diagram.focus({ preventScroll: true });
+    } else if (focusedCard) {
+      [...skyWall.querySelectorAll('.live-sky-mini')].find(button =>
+        button.dataset.liveChatId === focusedCard)?.focus({ preventScroll: true });
+    }
   }
 
   function renderTree(chat) {
@@ -1902,13 +1977,14 @@ renderMotion();
     return tree;
   }
 
-  function renderDetails(chat) {
+  function renderDetails(chat, unavailable) {
     const focusId = document.activeElement?.dataset.agentId;
     const scroll = branches.scrollTop;
     const sameChat = branches.dataset.chatId === chat?.id;
     branches.dataset.chatId = chat?.id ?? '';
-    get('live-detail-project').textContent = chat ? projectName(chat.project) : '';
-    get('live-detail-title').textContent = chat?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
+    const header = chat ?? unavailable;
+    get('live-detail-project').textContent = header ? projectName(header.project) : '';
+    get('live-detail-title').textContent = header?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
     get('live-detail-summary').replaceChildren();
     branches.replaceChildren();
     if (chat) {
@@ -1927,26 +2003,34 @@ renderMotion();
   function renderChats() {
     const focusedChatId = document.activeElement?.dataset.liveChatId;
     const project = projectSelect.value;
-    const filtered = liveChats.filter(chat => project === 'all' || projectKey(chat.project) === project);
+    const filtered = liveChats.filter(chat => inProject(chat, project));
     const numPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-    page = Math.min(page, numPages - 1);
+    page = Math.max(0, Math.min(page, numPages - 1));
+    const pinned = filtered.find(chat => chat.id === manualChat?.id);
+    const unavailable = !pinned && manualChat && inProject(manualChat, project) &&
+      !liveChats.some(chat => chat.id === manualChat.id) ? manualChat : undefined;
+    if (pinned) rememberChat(pinned, manualChat.nodeId);
+    const candidates = browsingPages ? filtered.slice(page * pageSize, (page + 1) * pageSize) : filtered;
+    const selection = pinned ?? (unavailable ? undefined : [...candidates].sort(compareFocus)[0]);
+    if (selection) page = Math.floor(filtered.indexOf(selection) / pageSize);
     const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
-    const selection = visible.find(chat => chat.id === chatId) ?? visible[0];
     const scroll = page === renderedPage && project === renderedProject ? list.scrollTop : 0;
     renderedPage = page;
     renderedProject = project;
-    if (selection?.id !== chatId) {
-      nodeId = null;
-    }
-    chatId = selection?.id ?? null;
-    if (!selection?.nodes.has(nodeId)) nodeId = selection?.main?.id ?? null;
+    selectedChat = selection;
+    const pinnedNode = pinned && manualChat.nodeId;
+    nodeId = selection?.nodes.has(pinnedNode) ? pinnedNode : selection?.main?.id ?? null;
+    get('live-follow').hidden = !pinned && !unavailable;
+    const notice = get('live-selection-notice');
+    notice.hidden = !unavailable;
+    notice.textContent = unavailable ? 'Your selected chat is outside the latest snapshot. Choose another chat or follow the latest activity.' : '';
     list.replaceChildren();
-    if (!visible.length) list.append(element('p', 'live-empty', lastObservation ? 'No chats observed.' : 'Waiting for the first observation.'));
+    if (!visible.length) list.append(element('p', 'live-empty', emptyChatMessage()));
     for (const chat of visible) {
       const button = element('button', 'live-chat-button');
       button.type = 'button';
       button.dataset.liveChatId = chat.id;
-      button.setAttribute('aria-pressed', chat.id === chatId);
+      button.setAttribute('aria-pressed', chat.id === selection?.id);
       const counts = chat.main ? agentCounts(chat, chat.main) : [0, 0];
       button.append(
         element('strong', '', chat.title),
@@ -1954,12 +2038,7 @@ renderMotion();
         statusLabel(chat.status),
         element('span', 'live-chat-project', relationshipSummary(...counts)),
       );
-      button.addEventListener('click', () => {
-        if (chatId === chat.id) return;
-        chatId = chat.id;
-        nodeId = chat.main?.id ?? null;
-        renderChats();
-      });
+      button.addEventListener('click', () => selectChat(chat, get('live-detail')));
       list.append(button);
       if (focusedChatId === chat.id) button.focus({ preventScroll: true });
     }
@@ -1969,8 +2048,8 @@ renderMotion();
     get('live-page').textContent = (page + 1) + ' / ' + numPages;
     get('live-prev').disabled = page === 0;
     get('live-next').disabled = page + 1 >= numPages;
-    renderDetails(selection);
-    renderSky(selection, visible);
+    renderDetails(selection, unavailable);
+    renderSky(selection, unavailable, visible);
   }
 
   function renderLiveMotion() {
@@ -2018,14 +2097,10 @@ renderMotion();
       const indexed = new Map();
       for (const chat of data.chats) {
         if (chat && typeof chat.id === 'string' && Array.isArray(chat.nodes) && !indexed.has(chat.id)) {
-          indexed.set(chat.id, indexChat(chat));
+          indexed.set(chat.id, indexChat(chat, observed));
         }
       }
-      liveChats = [...indexed.values()].sort((a, b) => projectName(a.project).localeCompare(projectName(b.project)) ||
-        a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
-      const index = liveChats.filter(chat => projectSelect.value === 'all' ||
-        projectKey(chat.project) === projectSelect.value).findIndex(chat => chat.id === chatId);
-      if (index >= 0) page = Math.floor(index / pageSize);
+      liveChats = stableChatOrder([...indexed.values()]);
       updateProjectOptions();
       renderChats();
     }
@@ -2128,12 +2203,27 @@ renderMotion();
     renderChats();
   });
   reducedMotion.addEventListener('change', renderLiveMotion);
-  projectSelect.addEventListener('change', () => {
+  get('live-follow').addEventListener('click', () => {
+    manualChat = undefined;
+    browsingPages = false;
     page = 0;
     renderChats();
+    (inspecting ? get('live-detail') : diagram).focus({ preventScroll: true });
   });
-  get('live-prev').addEventListener('click', () => { page -= 1; renderChats(); });
-  get('live-next').addEventListener('click', () => { page += 1; renderChats(); });
+  projectSelect.addEventListener('change', () => {
+    browsingPages = false;
+    page = 0;
+    updateProjectOptions();
+    renderChats();
+  });
+  function browsePage(delta) {
+    manualChat = undefined;
+    browsingPages = true;
+    page += delta;
+    renderChats();
+  }
+  get('live-prev').addEventListener('click', () => browsePage(-1));
+  get('live-next').addEventListener('click', () => browsePage(1));
   document.addEventListener('visibilitychange', () => {
     if (!live) return;
     if (document.hidden) stopPolling();

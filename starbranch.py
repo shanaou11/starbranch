@@ -54,7 +54,7 @@ TURN_SQL = """
     WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT 1
 """
 ITEM_ACTIVITY_SQL = """
-    SELECT 1 FROM (
+    SELECT max(coalesce(completed_at_ms, started_at_ms)) FROM (
         SELECT item_type, started_at_ms, completed_at_ms
         FROM thread_items INDEXED BY idx_thread_items_by_turn_updated_page
         WHERE thread_id = :thread AND turn_id = :turn
@@ -66,38 +66,38 @@ ITEM_ACTIVITY_SQL = """
            AND started_at_ms BETWEEN :turn_start AND :now))
       AND (completed_at_ms IS NULL OR (typeof(completed_at_ms) = 'integer'
            AND completed_at_ms BETWEEN coalesce(started_at_ms, :turn_start) AND :now))
-      AND coalesce(completed_at_ms, started_at_ms) >= :cutoff
-    LIMIT 1
 """
 
 
-def turn_status(history, thread, turn, archived, now, item_activity):
+def turn_activity(history, thread, turn, archived, now, item_activity):
     if not turn:
-        return "unknown"
+        return "unknown", 0
     status = turn["status"]
-    if status in ("completed", "interrupted", "failed"):
-        return status
-    if status != "inProgress":
-        return "unknown"
     started = turn["started_at"]
-    if (archived or turn["completed_at"] is not None or type(started) is not int
-            or not 0 < started <= now):
-        return "unconfirmed"
-    cutoff = now - FRESH_SECONDS
-    if started >= cutoff:
-        return "running"
+    start_ms = started * 1000 if type(started) is int and 0 < started <= now else 0
+    completed = turn["completed_at"]
+    if status in ("completed", "interrupted", "failed"):
+        if (type(completed) is int and 0 < completed <= now
+                and (started is None or 0 < start_ms <= completed * 1000)):
+            return status, completed * 1000
+        return status, start_ms
+    if status != "inProgress":
+        return "unknown", 0
+    if archived or completed is not None or not start_ms:
+        return "unconfirmed", start_ms
+    last_ms = start_ms
     if item_activity:
         params = {"thread": thread, "turn": turn["turn_id"], "limit": ITEM_LIMIT,
-                  "turn_start": started * 1000, "now": now * 1000, "cutoff": cutoff * 1000}
-        if history.execute(ITEM_ACTIVITY_SQL, params).fetchone():
-            return "running"
-    return "unconfirmed"
+                  "turn_start": start_ms, "now": now * 1000}
+        last_ms = history.execute(ITEM_ACTIVITY_SQL, params).fetchone()[0] or start_ms
+    status = "running" if last_ms >= (now - FRESH_SECONDS) * 1000 else "unconfirmed"
+    return status, last_ms
 
 
-def iso(stamp):
+def iso(stamp, timespec="seconds"):
     if not isinstance(stamp, (int, float)) or not 0 < stamp < 253402300799:
         return None
-    return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec=timespec)
 
 
 def label(value, limit=80):
@@ -169,7 +169,7 @@ class Snapshot:
         # Prepare once per snapshot without executing or scanning any items.
         try:
             history.execute("EXPLAIN " + ITEM_ACTIVITY_SQL, dict.fromkeys(
-                ("thread", "turn", "limit", "turn_start", "now", "cutoff"), 0))
+                ("thread", "turn", "limit", "turn_start", "now"), 0))
             item_activity = True
         except sqlite3.OperationalError as exc:
             if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
@@ -196,7 +196,8 @@ class Snapshot:
         for row in state.execute(INTERACTIVE_SEEDS_SQL, (CHAT_LIMIT,)):
             recent[row[0]] = max(recent.get(row[0], 0), (row[1] or 0) / 1000)
 
-        tree = {}
+        member_roots = {}
+        root_eligible = {}
         parent_cache = {}
         clipped = False
         for seed in sorted(recent, key=recent.get, reverse=True):
@@ -210,17 +211,11 @@ class Snapshot:
                     parent_cache[child] = edge[0] if edge else None
                 parent = parent_cache[child]
                 if parent is None:
-                    if child not in tree and state.execute(ROOT_SQL, (child,)).fetchone() is None:
-                        break
-                    if child not in tree and len(tree) >= CHAT_LIMIT:
-                        clipped = True
-                        break
-                    members = tree.setdefault(child, {})
-                    for member in reversed(path):
-                        if member not in members and len(members) >= NODE_LIMIT:
-                            clipped = True
-                            break
-                        members[member] = parent_cache[member]
+                    if child not in root_eligible:
+                        root_eligible[child] = state.execute(ROOT_SQL, (child,)).fetchone() is not None
+                    if root_eligible[child]:
+                        for member in path:
+                            member_roots[member] = child
                     break
                 if parent in path:
                     clipped = True
@@ -228,6 +223,42 @@ class Snapshot:
                 path.append(parent)
             else:
                 clipped = True
+
+        # Any member of a discovered path may be active, including an ancestor
+        # outside the seed windows. Read each latest turn once per snapshot.
+        activities = {}
+
+        def activity(raw, archived=None):
+            if raw not in activities:
+                turn = history.execute(TURN_SQL, (raw,)).fetchone()
+                if archived is None and turn and turn["status"] == "inProgress":
+                    flag = state.execute("SELECT archived FROM threads WHERE id = ?", (raw,)).fetchone()
+                    archived = flag is None or flag[0]
+                status, stamp = turn_activity(history, raw, turn, archived, now, item_activity)
+                activities[raw] = turn, status, stamp
+            return activities[raw]
+
+        def member_priority(raw):
+            _, status, stamp = activity(raw)
+            return status == "running", stamp, recent.get(raw, 0)
+
+        tree = {}
+        for raw in sorted(member_roots, key=member_priority, reverse=True):
+            root = member_roots[raw]
+            if root not in tree and len(tree) >= CHAT_LIMIT:
+                clipped = True
+                continue
+            members = tree.setdefault(root, {})
+            path = []
+            member = raw
+            while member is not None and member not in members:
+                path.append(member)
+                member = parent_cache[member]
+            if len(members) + len(path) > NODE_LIMIT:
+                clipped = True
+                continue
+            for member in reversed(path):
+                members[member] = parent_cache[member]
 
         chats = []
         for root, members in tree.items():
@@ -252,6 +283,7 @@ class Snapshot:
             nodes = []
             visible = set()
             chat_project = "Unknown workspace"
+            latest_ms = running_ms = 0
             for raw, parent in members.items():
                 if parent is not None and parent not in visible:
                     clipped = True
@@ -266,8 +298,10 @@ class Snapshot:
                     chat_project = project(row)
                 else:
                     name = label(row["agent_nickname"]) or "Agent " + node_id[:5]
-                turn = history.execute(TURN_SQL, (raw,)).fetchone()
-                status = turn_status(history, raw, turn, row["archived"], now, item_activity)
+                turn, status, stamp = activity(raw, row["archived"])
+                latest_ms = max(latest_ms, stamp)
+                if status == "running":
+                    running_ms = max(running_ms, stamp)
                 nodes.append({
                     "id": node_id, "parentId": self.alias("thread", parent) if parent else None,
                     "label": name, "model": label(row["model"]), "effort": label(row["reasoning_effort"]),
@@ -279,20 +313,24 @@ class Snapshot:
             if nodes:
                 root_node = nodes[0]
                 status = root_node["status"]
-                if any(n["status"] == "running" for n in nodes):
+                if running_ms:
                     status = "running"
                 elif any(n["status"] == "unconfirmed" for n in nodes):
                     status = "unconfirmed"
                 chats.append({"id": root_node["id"], "title": root_node["label"], "project": chat_project,
-                              "status": status, "nodes": nodes})
+                              "status": status, "nodes": nodes,
+                              "lastRunningActivityAt": iso(running_ms / 1000, "milliseconds"),
+                              "lastActivityAt": iso(latest_ms / 1000, "milliseconds")})
 
+        chats.sort(key=lambda chat: (chat["lastRunningActivityAt"] or "", chat["lastActivityAt"] or ""),
+                   reverse=True)
         scope = (f"Latest {SEED_LIMIT} turn entries, {SEED_LIMIT} updates and {CHAT_LIMIT} interactive chats across local projects. "
                  f"Up to {CHAT_LIMIT} unarchived root chats and {NODE_LIMIT} nodes each. "
                  f"A pulse means Codex recorded a start or execution activity for that open turn in the last {FRESH_SECONDS} seconds. "
                  "An open turn with no recent evidence is unconfirmed and may still be working. Missing history shows as unknown.")
         if clipped:
             scope += " Some chats or branches are outside this snapshot."
-        return {"observedAt": iso(now), "chats": chats, "scope": scope}
+        return {"observedAt": iso(now, "milliseconds"), "chats": chats, "scope": scope}
 
 
 class Server(ThreadingHTTPServer):
