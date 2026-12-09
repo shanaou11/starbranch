@@ -43,6 +43,19 @@ button:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand svg { width: 37px; height: 37px; color: var(--mint); filter: drop-shadow(0 0 8px #53e6c8a0); }
 h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1; margin: 0; }
+.model-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--soft);
+  font-size: .82rem;
+}
+.model-legend li { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.model-legend li::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); }
 .total {
   border-left: 1px solid #5b7087;
   padding-left: 20px;
@@ -353,6 +366,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 @media (max-width: 760px) {
   .top { column-gap: 13px; margin-bottom: 12px; }
+  .model-legend { order: 1; flex-basis: 100%; }
   .total { padding-left: 12px; font-size: 14px; }
   .toolbar { margin-left: 0; }
   .board[data-mode="focused"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
@@ -727,6 +741,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <button type="button" id="live-view" aria-pressed="false">Live</button>
       <button type="button" id="demo-view" aria-pressed="true">Demo</button>
     </div>
+    <ul class="model-legend" role="list" aria-label="Model colors">
+      <li style="--swatch: var(--violet)">Astra<span class="sr-only"> violet</span></li>
+      <li style="--swatch: var(--gold)">Sol<span class="sr-only"> gold</span></li>
+      <li style="--swatch: var(--teal)">Terra<span class="sr-only"> teal</span></li>
+      <li style="--swatch: var(--rose)">Luna<span class="sr-only"> rose</span></li>
+    </ul>
     <div class="total" id="active-count">3 active chats</div>
     <span class="demo" id="demo-badge">Demo</span>
     <button type="button" class="motion live-motion" id="live-motion" aria-pressed="true" hidden>Motion on</button>
