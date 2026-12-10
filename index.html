@@ -296,6 +296,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-turn-header, .live-turn-times { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .live-turn-times { margin-top: 4px; color: var(--soft); }
 .live-turn-assignment { color: var(--mint); font-size: .78rem; }
+.live-cross-chat-route { display: block; color: var(--text); }
 .live-main .live-scope { margin-top: 13px; max-width: 105ch; }
 .live-filters, .live-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 14px; margin-block: 10px 13px; }
 .live-filters label { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: .88rem; }
@@ -379,6 +380,35 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .live-message-halo { fill: var(--message-tone, #b9cbdf); opacity: .34; }
 .live-message-core { fill: color-mix(in srgb, var(--message-tone, #b9cbdf) 82%, white); }
+.live-cross-chat-overlay, .live-cross-chat-lines {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.live-cross-chat-overlay { z-index: 3; }
+.live-cross-chat-arc {
+  fill: none;
+  stroke: var(--message-tone, #b9cbdf);
+  stroke-width: 1.5;
+  stroke-opacity: .64;
+  stroke-dasharray: 4 6;
+  stroke-linecap: round;
+}
+.live-cross-chat-light { filter: drop-shadow(0 0 6px var(--message-tone, #b9cbdf)); }
+.live-cross-chat-note {
+  position: absolute;
+  overflow: hidden;
+  padding: 4px 8px;
+  border: 1px solid var(--message-tone, #b9cbdf);
+  border-radius: 6px;
+  background: #0a131d;
+  color: var(--text);
+  font-size: .76rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .live-space-node, .live-space-fold {
   position: absolute;
   left: var(--x);
@@ -557,6 +587,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <div class="live-side-skies" id="live-side-skies" aria-label="Other chats"></div>
       <div class="live-other-skies" id="live-other-skies" aria-label="More chats" hidden></div>
     </section>
+    <div class="live-cross-chat-overlay" id="live-cross-chat-overlay" aria-hidden="true" hidden>
+      <svg class="live-cross-chat-lines" id="live-cross-chat-lines"></svg>
+      <div id="live-cross-chat-notes"></div>
+    </div>
     <div class="live-layout" id="live-inspect" hidden>
       <section class="live-sidebar" aria-labelledby="live-chats-heading">
         <header class="live-list-header">
@@ -576,6 +610,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
           <h4 id="live-turns-heading">Recent turns</h4>
           <p id="live-turns-note" role="status"></p>
           <ol id="live-turns-list" role="list"></ol>
+        </section>
+        <section class="live-turns" id="live-cross-chat-history" aria-labelledby="live-cross-chat-heading" hidden>
+          <h4 id="live-cross-chat-heading">Cross-chat messages</h4>
+          <p id="live-cross-chat-empty">No cross-chat messages observed.</p>
+          <ol id="live-cross-chat-list" role="list"></ol>
         </section>
       </section>
     </div>
@@ -701,13 +740,18 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     { at: 15300, from: 'luna-01', to: 'sol-01' },
     { at: 18600, from: 'luna-02', to: 'luna-01' },
   ];
+  const demoChatId = index => 'demo-chat-' + String(index + 1).padStart(2, '0');
+  const demoCrossChatMessages = [
+    { id: 'demo-receipt', from: demoChatId(0), to: demoChatId(2), sentAt: 5900, receivedAt: 9700 },
+    { id: 'demo-pending', from: demoChatId(2), to: demoChatId(0), sentAt: 12600, receivedAt: null },
+  ];
   const demoMilestones = [...new Set([
     ...demoMessages.map(message => message.at),
+    ...demoCrossChatMessages.flatMap(({ sentAt, receivedAt }) => [sentAt, receivedAt]),
     ...demoChats.flatMap(chat => chat.agents.flatMap(node =>
       node.assignments.flatMap(work => [work.start, work.finish]))),
   ].filter(Number.isFinite))].sort((a, b) => a - b);
   const demoEpoch = Date.UTC(2024, 0, 1);
-  const demoChatId = index => 'demo-chat-' + String(index + 1).padStart(2, '0');
   const demoTimestamp = time => new Date(demoEpoch + time).toISOString();
   const get = id => document.getElementById(id);
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce), (update: slow)');
@@ -778,6 +822,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const requestTimeout = 5000;
   const staleAfter = 9500;
   const messageWindow = 3 * pollInterval;
+  const crossChatWindow = 24 * 60 * 60 * 1000;
   const messageDuration = '900ms';
   const pageSize = 13;
   const timeFormat = new Intl.DateTimeFormat('en-GB', {
@@ -799,6 +844,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const terminal = new Set(['completed', 'interrupted', 'failed']);
   const svgNamespace = 'http://www.w3.org/2000/svg';
   const skyWall = get('live-sky-wall');
+  const focusCard = skyWall.querySelector('.live-sky-focus');
+  const crossChatOverlay = get('live-cross-chat-overlay');
+  const crossChatLines = get('live-cross-chat-lines');
+  const crossChatNotes = get('live-cross-chat-notes');
   const diagram = get('live-space-viewport');
   const compactLayout = matchMedia('(max-width: 760px)');
   let folds = new Map();
@@ -830,6 +879,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   let turnsRequest;
   let turnsFingerprint;
   let messageGraph;
+  let crossChatMessages = [];
+  let crossChatCards = new Map();
+  let crossChatBaseline;
+  let crossChatRoots = new Map();
+  const seenCrossChatReceipts = new Map();
   let livePreferences;
   let demoPreferences;
 
@@ -877,6 +931,87 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   function activityTime(value, observed) {
     const time = typeof value === 'string' && value.includes('T') ? Date.parse(value) : NaN;
     return Number.isFinite(time) && time <= observed + 2000 ? time : -Infinity;
+  }
+
+  function readCrossChatMessages(rows, observed) {
+    const messages = new Map();
+    if (!Array.isArray(rows)) return [];
+    for (const row of rows) {
+      if (typeof row?.id !== 'string' || !row.id || typeof row.from !== 'string' || !row.from ||
+          typeof row.to !== 'string' || !row.to || row.from === row.to) continue;
+      const sent = activityTime(row.sentAt, observed);
+      const received = activityTime(row.receivedAt, observed);
+      if (sent === -Infinity && received === -Infinity) continue;
+      const existing = messages.get(row.id);
+      if (existing && (existing.from !== row.from || existing.to !== row.to)) continue;
+      const { id, from, to } = row;
+      const receivedAt = existing?.receivedAt ?? (received === -Infinity ? null : received);
+      const sentAt = existing?.sentAt ?? (sent === -Infinity ? null : sent);
+      messages.set(id, { id, from, to, receivedAt, sentAt });
+    }
+    return [...messages.values()].sort((a, b) => (b.receivedAt ?? b.sentAt) - (a.receivedAt ?? a.sentAt));
+  }
+
+  function takeCrossChatReceipts(rows, chats, observed, continuous) {
+    if (!continuous) {
+      crossChatBaseline = observed;
+      crossChatRoots.clear();
+    }
+    const roots = new Map();
+    for (const chat of chats) {
+      if (typeof chat?.id === 'string' && Array.isArray(chat.nodes)) {
+        roots.set(chat.id, crossChatRoots.get(chat.id) ?? observed);
+      }
+    }
+    crossChatRoots = roots;
+    crossChatMessages = readCrossChatMessages(rows, observed);
+    const current = new Set(crossChatMessages.map(message => message.id));
+    // Match the collector's retained day, even when its wall or feed limit temporarily hides a receipt.
+    for (const [id, receivedAt] of seenCrossChatReceipts) {
+      if (receivedAt < observed - crossChatWindow && !current.has(id)) seenCrossChatReceipts.delete(id);
+    }
+    return crossChatMessages.filter(message => {
+      const { id, from, to, receivedAt } = message;
+      if (receivedAt === null || seenCrossChatReceipts.has(id)) return false;
+      seenCrossChatReceipts.set(id, receivedAt);
+      if (!continuous || receivedAt <= crossChatBaseline) return false;
+      // A root entering the collector snapshot can bring older history. Accept delayed receipts for roots already present.
+      const rootsSince = Math.max(roots.get(from) ?? observed, roots.get(to) ?? observed);
+      return receivedAt > rootsSince || receivedAt >= observed - messageWindow;
+    });
+  }
+
+  function crossChatName(id) {
+    const chat = wallChats.find(entry => entry.id === id);
+    if (!chat) return id;
+    const duplicates = wallChats.filter(entry => entry.title === chat.title);
+    if (duplicates.length === 1) return chat.title;
+    const project = projectName(chat.project);
+    return chat.title + ' · ' + project + (duplicates.filter(entry => projectName(entry.project) === project).length > 1
+      ? ' · ' + id : '');
+  }
+
+  function renderCrossChatHistory() {
+    const panel = get('live-cross-chat-history');
+    panel.hidden = !inspecting || !selectedChat;
+    if (panel.hidden) return;
+    const messages = crossChatMessages.filter(({ from, to }) => from === selectedChat.id || to === selectedChat.id);
+    get('live-cross-chat-empty').hidden = messages.length > 0;
+    get('live-cross-chat-list').replaceChildren(...messages.map(({ from, to, sentAt, receivedAt }) => {
+      const row = element('li');
+      const route = element('strong', 'live-cross-chat-route', crossChatName(from) + ' → ' + crossChatName(to));
+      const status = element('span', 'live-turn-assignment', receivedAt === null
+        ? 'Sent · receipt unconfirmed' : 'Recipient confirmed');
+      const times = element('div', 'live-turn-times');
+      for (const [label, at] of [['Sent', sentAt], ['Received', receivedAt]]) {
+        if (at === null) continue;
+        const time = element('time', '', label + ' ' + (live ? showTime(at) : formatTime(at - demoEpoch)));
+        if (live) time.dateTime = new Date(at).toISOString();
+        times.append(time);
+      }
+      row.append(route, status, times);
+      return row;
+    }));
   }
 
   function compareActivity(a, b) {
@@ -1374,6 +1509,115 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     return fresh.sort((a, b) => b.at - a.at);
   }
 
+  function visibleCrossChatCard(id) {
+    const card = crossChatCards.get(id);
+    if (!card) return;
+    const bounds = card.getBoundingClientRect();
+    const left = Math.max(0, bounds.left);
+    const right = Math.min(document.documentElement.clientWidth, bounds.right);
+    const top = Math.max(0, bounds.top);
+    const bottom = Math.min(document.documentElement.clientHeight, bounds.bottom);
+    if (right - left < 24 || bottom - top < 24) return;
+    const star = card.querySelector('.live-cross-chat-anchor')?.getBoundingClientRect();
+    const clip = card === focusCard ? diagram.getBoundingClientRect() : bounds;
+    let anchor;
+    if (star?.width) {
+      const x = star.left + star.width / 2;
+      const y = star.top + star.height / 2;
+      if (x >= Math.max(left, clip.left) && x < Math.min(right, clip.right) &&
+          y >= Math.max(top, clip.top) && y < Math.min(bottom, clip.bottom)) anchor = { x, y };
+    }
+    return { left, right, top, bottom, anchor, x: (left + right) / 2, y: (top + bottom) / 2 };
+  }
+
+  function crossChatAnchor(card, other) {
+    if (card.anchor) return card.anchor;
+    const dx = other.x - card.x;
+    const dy = other.y - card.y;
+    // When the root star is clipped, meet the visible card edge facing the other chat.
+    const edge = Math.min((card.right - card.left - 4) / (2 * Math.abs(dx)),
+      (card.bottom - card.top - 4) / (2 * Math.abs(dy)));
+    return { x: card.x + dx * edge, y: card.y + dy * edge };
+  }
+
+  function clearCrossChatLights() {
+    crossChatLines.replaceChildren();
+    crossChatNotes.replaceChildren();
+    crossChatOverlay.hidden = true;
+  }
+
+  function showCrossChatReceipts(messages) {
+    if (inspecting || wall.dataset.motion !== 'active') return;
+    for (const { from, to } of messages) {
+      if (crossChatLines.childElementCount >= 8) break;
+      if (!visibleCrossChatCard(from) && !visibleCrossChatCard(to)) continue;
+      const sender = wallChats.find(chat => chat.id === from);
+      const tone = modelTone(sender?.main);
+      const group = svgElement('g', { class: 'live-cross-chat-pulse' });
+      const path = svgElement('path', { class: 'live-cross-chat-arc' });
+      const light = svgElement('g', { class: 'live-cross-chat-light' });
+      light.append(
+        svgElement('circle', { r: 7.5, class: 'live-message-halo' }),
+        svgElement('circle', { r: 3.3, class: 'live-message-core' }),
+      );
+      group.append(path, light);
+      const note = element('div', 'live-cross-chat-note');
+      if (tone) {
+        group.style.setProperty('--message-tone', tone);
+        note.style.setProperty('--message-tone', tone);
+      }
+      group.style.display = 'none';
+      note.hidden = true;
+      crossChatLines.append(group);
+      crossChatNotes.append(note);
+      crossChatOverlay.hidden = false;
+      const start = performance.now();
+      const outgoing = 'To ' + crossChatName(to);
+      const incoming = 'From ' + crossChatName(from);
+      function tick(now) {
+        if (!group.isConnected) return;
+        const source = visibleCrossChatCard(from);
+        const target = visibleCrossChatCard(to);
+        const progress = Math.min(1, (now - start) / 1800);
+        if (progress >= 1 || (!source && !target)) {
+          group.remove();
+          note.remove();
+          if (!crossChatLines.childElementCount) crossChatOverlay.hidden = true;
+          return;
+        }
+        const fade = Math.min(1, progress / .08, (1 - progress) / .2);
+        group.style.display = source && target ? '' : 'none';
+        note.hidden = Boolean(source && target);
+        if (source && target) {
+          const a = crossChatAnchor(source, target);
+          const b = crossChatAnchor(target, source);
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const distance = Math.max(1, Math.hypot(dx, dy));
+          const bend = Math.min(64, distance * .21) / distance * (dx < 0 ? -1 : 1);
+          const cx = (a.x + b.x) / 2 + dy * bend;
+          const cy = (a.y + b.y) / 2 - dx * bend;
+          path.setAttribute('d', 'M' + a.x + ',' + a.y + ' Q' + cx + ',' + cy + ' ' + b.x + ',' + b.y);
+          const t = Math.min(1, progress / .88);
+          const rest = 1 - t;
+          const x = rest * rest * a.x + 2 * rest * t * cx + t * t * b.x;
+          const y = rest * rest * a.y + 2 * rest * t * cy + t * t * b.y;
+          light.setAttribute('transform', 'translate(' + x + ' ' + y + ')');
+          group.setAttribute('opacity', fade);
+        } else {
+          const visible = source ?? target;
+          note.textContent = source ? outgoing : incoming;
+          note.style.left = visible.left + 5 + 'px';
+          note.style.top = visible.top + 5 + 'px';
+          note.style.maxWidth = visible.right - visible.left - 10 + 'px';
+          note.style.opacity = fade;
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    }
+  }
+
   function renderFocusSelection(chat) {
     const node = chat?.nodes.get(nodeId);
     const selection = get('live-focus-selection');
@@ -1482,6 +1726,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       }
       if (item.node) nodes.set(item.node.id, item);
       const control = item.node ? makeGraphNode(item) : makeFold(chat, item, opened);
+      if (item.node === chat.main) control.firstElementChild.classList.add('live-cross-chat-anchor');
       locationStyle(item, control);
       if ((hovered?.dataset.agentId && hovered.dataset.agentId === control.dataset.agentId) ||
           ((changedFold || hovered?.dataset.fold) && (changedFold || hovered.dataset.fold) === control.dataset.fold)) {
@@ -1537,6 +1782,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       const star = svgElement('use', {
         href: '#four-point-star', transform: 'translate(' + x + ' ' + y + ') scale(.23)',
       });
+      if (item.node === chat.main) star.classList.add('live-cross-chat-anchor');
       star.style.fill = modelTone(item.node) || '#b9cbdf';
       map.append(star);
     }
@@ -1579,6 +1825,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const sideCount = remaining.length > 2 ? 4 : 2;
     side.replaceChildren(...remaining.slice(0, sideCount).map(previewChat));
     others.replaceChildren(...remaining.slice(sideCount).map(previewChat));
+    crossChatCards = new Map([...side.children, ...others.children].map(card => [card.dataset.liveChatId, card]));
+    if (selection) crossChatCards.set(selection.id, focusCard);
     side.hidden = remaining.length === 0;
     side.classList.toggle('is-busy', remaining.length > 2);
     others.hidden = remaining.length <= sideCount;
@@ -1640,6 +1888,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       branches.append(chat.nodes.size ? renderTree(chat) : element('p', 'live-empty', 'No agents have been observed for this chat.'));
     }
     renderInspector(chat);
+    renderCrossChatHistory();
     if (sameChat) {
       const focused = [...branches.querySelectorAll('.live-agent')].find(button => button.dataset.agentId === focusId);
       focused?.focus({ preventScroll: true });
@@ -1711,7 +1960,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     button.title = reducedMotion.matches ? 'Motion is off because your system requests reduced motion' : '';
     const playing = live ? state === 'connected' : playback === 'playing';
     wall.dataset.motion = allowed && playing && !document.hidden ? 'active' : 'off';
-    if (wall.dataset.motion === 'off') messageGraph?.layer.replaceChildren();
+    if (wall.dataset.motion === 'off') {
+      messageGraph?.layer.replaceChildren();
+      clearCrossChatLights();
+    }
   }
 
   function setState(next) {
@@ -1738,7 +1990,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 
   function updateChatSnapshot(chats, observed) {
     const fingerprint = JSON.stringify(chats);
-    if (fingerprint === lastData) return;
+    if (fingerprint === lastData) {
+      renderCrossChatHistory();
+      return;
+    }
     lastData = fingerprint;
     const indexed = new Map();
     for (const chat of chats) {
@@ -1760,9 +2015,14 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     if (!Number.isFinite(observed) || observed > Date.now() + 2000 ||
         typeof data.scope !== 'string' || !Array.isArray(data.chats)) throw new Error('Invalid observation');
     const sameSession = messageSession === data.messageSession;
-    if (!sameSession) seenMessages.clear();
+    if (!sameSession) {
+      seenMessages.clear();
+      seenCrossChatReceipts.clear();
+    }
     messageSession = data.messageSession;
-    const messages = takeNewMessages(data.messages, observed, state === 'connected' && sameSession);
+    const animate = state === 'connected' && sameSession;
+    const messages = takeNewMessages(data.messages, observed, animate);
+    const receipts = takeCrossChatReceipts(data.crossChatMessages, data.chats, observed, animate);
     lastObservation = observed;
     get('live-receipt').textContent = 'Observed ' + showTime(observed);
     get('live-scope').textContent = data.scope;
@@ -1776,6 +2036,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     }
     setState('connected');
     showMessages(messages);
+    showCrossChatReceipts(receipts);
     staleTimer = setTimeout(() => {
       if (canPoll() && state === 'connected') setState('stale');
     }, remaining);
@@ -1854,6 +2115,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         status: nodes.some(node => node.status === 'running') ? 'running' : 'completed',
       };
     });
+    crossChatMessages = demoCrossChatMessages.filter(({ sentAt }) => sentAt <= elapsed).map(message => ({
+      ...message,
+      sentAt: demoEpoch + message.sentAt,
+      receivedAt: message.receivedAt !== null && message.receivedAt <= elapsed ? demoEpoch + message.receivedAt : null,
+    }));
     updateChatSnapshot(chats, demoEpoch + elapsed);
     const checkpoint = checkpoints.findLastIndex(([time]) => time <= elapsed);
     [...get('checkpoints').children].forEach((item, index) => {
@@ -1898,6 +2164,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const checkpoint = checkpoints.findLast(([at]) => crossed(at));
     if (checkpoint) get('announcement').textContent = checkpoint[1] + '.';
     showMessages(demoMessages.filter(({ at }) => crossed(at)));
+    showCrossChatReceipts(demoCrossChatMessages.filter(({ receivedAt }) => receivedAt !== null && crossed(receivedAt)));
   }
 
   function stepReplay() {
@@ -1920,6 +2187,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       lastMilestone = -1;
       get('announcement').textContent = '';
       messageGraph?.layer.replaceChildren();
+      clearCrossChatLights();
     }
     playback = 'playing';
     animationStart = performance.now() - elapsed;
@@ -1956,8 +2224,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('live-inspect-toggle').setAttribute('aria-pressed', next);
     get('live-inspect').hidden = !next;
     skyWall.hidden = next;
-    if (next) messageGraph?.layer.replaceChildren();
-    else syncRecentTurns();
+    if (next) {
+      messageGraph?.layer.replaceChildren();
+      clearCrossChatLights();
+    } else syncRecentTurns();
   }
 
   function captureViewPreferences() {
@@ -1999,6 +2269,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     renderedPage = -1;
     folds = new Map();
     seenMessages.clear();
+    seenCrossChatReceipts.clear();
+    crossChatMessages = [];
+    clearCrossChatLights();
     messageSession = undefined;
     diagram.dataset.chatId = '';
     branches.dataset.chatId = '';

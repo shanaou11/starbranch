@@ -1,7 +1,8 @@
 """Read-only, loopback Starbranch viewer. Run with python -B starbranch.py."""
 
 import argparse
-from collections import deque
+from bisect import bisect_left, bisect_right
+from collections import defaultdict, deque
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -16,6 +17,7 @@ import sqlite3
 import stat
 import threading
 import time
+from typing import NamedTuple
 import unicodedata
 
 
@@ -33,6 +35,14 @@ MESSAGE_SOURCE_LIMIT = 96
 MESSAGE_TAIL_BYTES = 256 * 1024
 MESSAGE_LIMIT = 128
 MESSAGE_FAMILY_LIMIT = 256
+CROSS_CHAT_WINDOW_MS = 24 * 60 * 60 * 1000
+CROSS_CHAT_PAIR_MS = 5 * 60 * 1000
+CROSS_CHAT_CLOCK_MARGIN_MS = 1000
+CROSS_CHAT_PAGE_LIMIT = 1024
+CROSS_CHAT_ITEM_BYTES = 64 * 1024
+CROSS_CHAT_REFRESH_MS = 30 * 1000
+CROSS_CHAT_RETAIN_LIMIT = 4096
+CROSS_CHAT_LIMIT = 128
 RECENT_TURN_LIMIT = 5
 INDEX = Path(__file__).with_name("index.html")
 
@@ -91,6 +101,29 @@ PARENT_ASSIGNMENT_SQL = """
     LEFT JOIN thread_spawn_edges AS edge ON edge.child_thread_id = parent.id
     WHERE child.id = ? AND parent.id = ?
 """
+CROSS_CHAT_VERSION_SQL = """
+    SELECT (SELECT rollout_ordinal FROM thread_items INDEXED BY idx_thread_items_page
+            WHERE thread_id = :thread ORDER BY rollout_ordinal DESC LIMIT 1),
+           (SELECT updated_at_ordinal FROM thread_items INDEXED BY idx_thread_items_updated_page
+            WHERE thread_id = :thread ORDER BY updated_at_ordinal DESC LIMIT 1)
+"""
+CROSS_CHAT_PAGE_SQL = """
+    SELECT items.item_id, page.created_at_ms, page.item_type, items.item_json
+    FROM (
+        SELECT rowid AS record, created_at_ms, item_type
+        FROM thread_items INDEXED BY idx_thread_items_page
+        WHERE thread_id = :thread ORDER BY rollout_ordinal DESC LIMIT :limit
+    ) AS page
+    CROSS JOIN thread_items AS items ON items.rowid = page.record
+    WHERE page.created_at_ms >= :cutoff AND page.item_type IN ('mcpToolCall', 'functionCallOutput')
+      AND instr(substr(items.item_json, 1, 512), '"send_message_to_thread"') > 0
+      AND length(CAST(items.item_json AS BLOB)) <= :item_bytes
+"""
+THREAD_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+CROSS_CHAT_RECEIPT_HEADER = re.compile(
+    r"<codex_delegation>\n  <source_thread_id>(" + THREAD_UUID + r")</source_thread_id>\n  <input>"
+)
+CROSS_CHAT_RECEIPT_END = "</input>\n</codex_delegation>"
 DELIVERY_MARKER = b'"type":"inter_agent_communication_metadata"'
 MESSAGE_HEADER = b'[{"type":"input_text","text":"Message Type: MESSAGE\\n'
 ASSIGNMENT_HEADER = b'[{"type":"input_text","text":"Message Type: NEW_TASK\\n'
@@ -147,6 +180,85 @@ def iso(stamp, timespec="seconds"):
     if not isinstance(stamp, (int, float)) or not 0 < stamp < 253402300799:
         return None
     return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec=timespec)
+
+
+class CrossChatItem(NamedTuple):
+    id: str
+    sender: str
+    recipient: str
+    fingerprint: bytes
+    at_ms: int
+    received: bool
+
+    @property
+    def comparison_key(self):
+        return self.sender, self.recipient, self.fingerprint
+
+
+class CrossChatObservation(NamedTuple):
+    item: CrossChatItem
+    conflicted: bool = False
+
+
+def cross_chat_item(thread, row, key):
+    item_id, at_ms, item_type, item_json = row
+    if (not isinstance(item_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", item_id)
+            or type(at_ms) is not int or at_ms <= 0):
+        return None
+    try:
+        item = json.loads(item_json)
+        if item["type"] != item_type or item["id"] != item_id:
+            return None
+        received = item_type == "functionCallOutput"
+        if received:
+            if (item["namespace"] != "codex_app" or item["name"] != "send_message_to_thread"
+                    or not re.fullmatch("fco_" + THREAD_UUID, item_id)):
+                return None
+            output = item["output"]
+            envelope = CROSS_CHAT_RECEIPT_HEADER.match(output)
+            if envelope is None or not output.endswith(CROSS_CHAT_RECEIPT_END):
+                return None
+            sender, recipient = envelope[1], thread
+            body = output[envelope.end():-len(CROSS_CHAT_RECEIPT_END)]
+        else:
+            if (item["server"] != "codex_app" or item["tool"] != "send_message_to_thread"
+                    or item["status"] != "completed" or item["error"] is not None):
+                return None
+            sender, recipient = thread, item["arguments"]["threadId"]
+            result = item["result"]
+            [ack] = result["content"]
+            if (result.get("isError") or ack["type"] != "text"
+                    or json.loads(ack["text"]) != {"threadId": recipient}
+                    or not re.fullmatch(THREAD_UUID, recipient)):
+                return None
+            body = item["arguments"]["prompt"]
+        if sender != recipient and isinstance(body, str):
+            # Retain only an opaque, process-local comparison token. Native
+            # send and receipt IDs are distinct, and content by itself is not an ID.
+            fingerprint = hmac.digest(key, body.encode(), "sha256")
+            return CrossChatItem(item_id, sender, recipient, fingerprint, at_ms, received)
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def pair_cross_chat_items(sends, receipts):
+    # An older identical send can still explain a receipt, even when its age
+    # prevents us from attributing that receipt. Separately projected times
+    # can reverse slightly, so preserve both original timestamps when pairing.
+    if not sends or not receipts:
+        return
+    sends.sort(key=lambda item: item.at_ms)
+    receipts.sort(key=lambda item: item.at_ms)
+    sent_times = [item.at_ms for item in sends]
+    received_times = [item.at_ms for item in receipts]
+    send = sends[0]
+    possible_receipts = len(receipts) - bisect_left(received_times, send.at_ms - CROSS_CHAT_CLOCK_MARGIN_MS)
+    for receipt in receipts:
+        possible_sends = bisect_right(sent_times, receipt.at_ms + CROSS_CHAT_CLOCK_MARGIN_MS)
+        if possible_sends > 1 or (possible_sends == 1 and possible_receipts > 1):
+            yield receipt, None
+        elif possible_sends == 1 and receipt.at_ms - send.at_ms <= CROSS_CHAT_PAIR_MS:
+            yield receipt, send
 
 
 def delivery(line, ordinal, header=MESSAGE_HEADER, turn_id=None):
@@ -297,6 +409,11 @@ class Snapshot:
         self.cache = None
         self.cached_at = 0
         self.message_sources = {}
+        self.cross_chat_sources = {}
+        self.cross_chat_observations = {}
+        self.cross_chat_pair_receipts = {}
+        self.cross_chat_ambiguous_receipts = set()
+        self.cross_chat_retention_floor = 0
         self.turn_nodes = {}
 
     def alias(self, kind, raw):
@@ -322,6 +439,7 @@ class Snapshot:
             return self.cache
         except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
             self.cache = None
+            self.cross_chat_sources = {}
             self.turn_nodes = {}
             raise
 
@@ -429,6 +547,114 @@ class Snapshot:
                 messages.setdefault(message_id, {"id": message_id, "from": self.alias("thread", sender),
                                                  "to": self.alias("thread", raw), "at": iso(stamp, "milliseconds")})
         return sorted(messages.values(), key=lambda item: (item["at"], item["id"]))[-MESSAGE_LIMIT:]
+
+    def cross_chat_items(self, history, thread, cutoff, now_ms):
+        version = tuple(history.execute(CROSS_CHAT_VERSION_SQL, {"thread": thread}).fetchone())
+        cached = self.cross_chat_sources.get(thread)
+        if cached and cached[0] == version and 0 <= now_ms - cached[1] < CROSS_CHAT_REFRESH_MS:
+            return cached
+        # The index bounds rows before filtering by type. The periodic refresh
+        # covers backfilled records below the current ordinal watermarks.
+        params = {"thread": thread, "cutoff": cutoff, "limit": CROSS_CHAT_PAGE_LIMIT,
+                  "item_bytes": CROSS_CHAT_ITEM_BYTES}
+        rows = history.execute(CROSS_CHAT_PAGE_SQL, params)
+        items = tuple(item for row in rows if (item := cross_chat_item(thread, row, self.key)) is not None)
+        return version, now_ms, items
+
+    def retain_cross_chat_observations(self, cutoff, now_ms):
+        floor = max(cutoff - 1, self.cross_chat_retention_floor)
+        records = {native_id: record for native_id, record in self.cross_chat_observations.items()
+                   if floor < record.item.at_ms}
+        prior_receipts = {(True, receipt.id): CrossChatObservation(receipt)
+                          for receipt in self.cross_chat_pair_receipts.values()}
+        for _, _, items in self.cross_chat_sources.values():
+            for item in items:
+                if not floor < item.at_ms <= now_ms:
+                    continue
+                native_id = item.received, item.id
+                previous = records.get(native_id) or prior_receipts.get(native_id)
+                if previous is not None and (previous.conflicted or previous.item.comparison_key != item.comparison_key):
+                    latest = max(previous.item, item, key=lambda candidate: candidate.at_ms)
+                    records[native_id] = CrossChatObservation(latest, conflicted=True)
+                elif previous is None or item.at_ms < previous.item.at_ms:
+                    records[native_id] = CrossChatObservation(item)
+                elif previous.item.at_ms > floor:
+                    records[native_id] = previous
+
+        # Revoke contradictory attribution before capacity eviction can hide the conflict.
+        rejected_receipts = {native_id for native_id in prior_receipts
+                             if native_id in records and records[native_id].conflicted}
+        self.cross_chat_pair_receipts = {
+            send_id: receipt for send_id, receipt in self.cross_chat_pair_receipts.items()
+            if (True, receipt.id) not in rejected_receipts
+        }
+        if len(records) > CROSS_CHAT_RETAIN_LIMIT:
+            times = sorted(record.item.at_ms for record in records.values())
+            floor = times[-CROSS_CHAT_RETAIN_LIMIT - 1]
+            # Evict by time, and prevent evicted evidence from re-entering via
+            # a later page.
+            self.cross_chat_retention_floor = floor
+            records = {native_id: record for native_id, record in records.items() if record.item.at_ms > floor}
+        self.cross_chat_observations = records
+        self.cross_chat_ambiguous_receipts.intersection_update(records)
+
+    def collect_cross_chat_messages(self, history, roots, now):
+        now_ms = int(now * 1000)
+        cutoff = now_ms - CROSS_CHAT_WINDOW_MS
+        candidate_cutoff = cutoff - CROSS_CHAT_PAIR_MS
+        try:
+            self.cross_chat_sources = {root: self.cross_chat_items(history, root, candidate_cutoff, now_ms)
+                                       for root in roots}
+        except sqlite3.OperationalError as exc:
+            if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
+                raise
+            self.cross_chat_sources = {}
+            return []
+
+        self.retain_cross_chat_observations(candidate_cutoff, now_ms)
+        records = self.cross_chat_observations
+        groups = defaultdict(lambda: ([], []))
+        for record in records.values():
+            if not record.conflicted and record.item.at_ms <= now_ms:
+                item = record.item
+                sends, receipts = groups[item.comparison_key]
+                (receipts if item.received else sends).append(item)
+        # A receipt evicted before its paired send can still resolve that send.
+        # Keep its evidence for matching while the send remains in the ledger.
+        for send_id, receipt in self.cross_chat_pair_receipts.items():
+            if send_id in records and (True, receipt.id) not in records and receipt.at_ms <= now_ms:
+                _, receipts = groups[receipt.comparison_key]
+                receipts.append(receipt)
+
+        messages = []
+        pair_receipts = {}
+        for sends, receipts in groups.values():
+            paired = {}
+            for receipt, send in pair_cross_chat_items(sends, receipts):
+                receipt_id = True, receipt.id
+                if send is None:
+                    self.cross_chat_ambiguous_receipts.add(receipt_id)
+                elif receipt_id not in self.cross_chat_ambiguous_receipts:
+                    paired[receipt_id] = send
+                    pair_receipts[False, send.id] = receipt
+            for item in receipts + sends:
+                native_id = item.received, item.id
+                if (item.at_ms < cutoff or native_id not in records or native_id in pair_receipts
+                        or item.sender not in roots or item.recipient not in roots):
+                    continue
+                send = paired.get(native_id) if item.received else item
+                kind = "cross-chat-receipt" if item.received else "cross-chat-send"
+                owner = item.recipient if item.received else item.sender
+                messages.append({
+                    "id": self.alias(kind, owner + "\0" + item.id),
+                    "from": self.alias("thread", item.sender),
+                    "to": self.alias("thread", item.recipient),
+                    "sentAt": iso(send.at_ms / 1000, "milliseconds") if send else None,
+                    "receivedAt": iso(item.at_ms / 1000, "milliseconds") if item.received else None,
+                })
+        self.cross_chat_pair_receipts = pair_receipts
+        messages.sort(key=lambda item: (item["receivedAt"] or item["sentAt"], item["id"]))
+        return messages[-CROSS_CHAT_LIMIT:]
 
     def assigned_turns(self, raw, parent, turns):
         try:
@@ -655,9 +881,11 @@ class Snapshot:
                  "An open turn with no recent evidence is unconfirmed and may still be working. Missing history shows as unknown.")
         if clipped:
             scope += " Some chats or branches are outside this snapshot."
+        roots = {raw for raw, (_, parent, _) in message_nodes.items() if parent is None}
         return {"observedAt": iso(now, "milliseconds"), "chats": chats, "scope": scope,
                 "messageSession": self.alias("session", "messages"),
-                "messages": self.collect_messages(state, message_nodes, now)}
+                "messages": self.collect_messages(state, message_nodes, now),
+                "crossChatMessages": self.collect_cross_chat_messages(history, roots, now)}
 
 
 class Server(ThreadingHTTPServer):
