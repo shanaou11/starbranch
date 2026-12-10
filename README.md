@@ -2,6 +2,8 @@
 
 Starbranch shows your local Codex chats as a wall of constellations. Each star is a chat or agent. Follow a branch to see who spawned whom, watch a grandchild work while its parent waits, or catch a light traveling between two agents when they exchange a message.
 
+![Starbranch’s offline demo showing a gold message light traveling from Sol to its sibling Terra in the Release review chat.](docs/demo.png)
+
 ## Try the demo
 
 1. Download [`index.html`](./index.html) with GitHub’s **Download raw file** button, or download and extract the repository ZIP.
