@@ -16,6 +16,10 @@ The local server reads committed Codex metadata on request. It needs Python 3 wi
 
 The collector checks up to 32 recently updated items for the same thread and turn using an index. It uses recorded starts and completions for reasoning, agent messages, commands, tool calls, file changes, searches and image views. User messages and notifications about another agent are excluded. Item contents stay in Codex. When the optional item timestamps or index are unavailable, a recent turn start can still produce a pulse. State and turn history are separate read-only snapshots, so a newly recorded change may appear on the following refresh.
 
+**How to see agents talk.** In Live, a light in the sender’s model color travels toward the recipient when Codex records a delivered message. Parent and child messages follow their existing branch. Siblings get a temporary curved line. Both stars must be visible in the focused diagram, with Motion on. Opening or reconnecting the wall starts from the current snapshot so old conversations do not play back. The regular running pulse still shows turn activity.
+
+Starbranch checks the ends of recent local Codex session files for delivery records. It sends the viewer only an event ID, the two node IDs and the delivery time. The IDs are aliases local to the running Starbranch server. Missing records, ambiguous agent paths and messages outside the recent window can leave a conversation unseen.
+
 **How to follow work.** The main view follows the running chat with the newest qualifying activity on its root or any visible descendant. If nothing is running, it shows the chat with the most recent recorded activity in the current view. Selecting a chat or agent keeps that chat in focus through refreshes. If your selection drops out of the snapshot, the wall tells you and restores it when it returns. Choose **Follow latest** to resume automatic focus.
 
 The chat list and cards group running chats first, followed by unconfirmed chats, then the rest. Within each group the initial order uses recorded activity, newest first. Chats that stay in the same group keep their relative order on refresh.

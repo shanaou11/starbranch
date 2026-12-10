@@ -13,6 +13,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import stat
 import threading
 import time
 import unicodedata
@@ -27,6 +28,11 @@ DEPTH_LIMIT = 32
 FRESH_SECONDS = 90
 ITEM_LIMIT = 32
 CACHE_SECONDS = 2
+MESSAGE_WINDOW_SECONDS = 120
+MESSAGE_SOURCE_LIMIT = 96
+MESSAGE_TAIL_BYTES = 256 * 1024
+MESSAGE_LIMIT = 128
+MESSAGE_FAMILY_LIMIT = 256
 INDEX = Path(__file__).with_name("index.html")
 
 # This predicate matches Codex's partial index for interactive chats. SQLite
@@ -67,6 +73,15 @@ ITEM_ACTIVITY_SQL = """
       AND (completed_at_ms IS NULL OR (typeof(completed_at_ms) = 'integer'
            AND completed_at_ms BETWEEN coalesce(started_at_ms, :turn_start) AND :now))
 """
+MESSAGE_FAMILY_SQL = """
+    SELECT e.child_thread_id AS id, t.agent_path
+    FROM thread_spawn_edges AS e LEFT JOIN threads AS t ON t.id = e.child_thread_id
+    WHERE e.parent_thread_id = ? LIMIT ?
+"""
+DELIVERY_MARKER = b'"type":"inter_agent_communication_metadata"'
+MESSAGE_HEADER = b'[{"type":"input_text","text":"Message Type: MESSAGE\\n'
+CONTENT_FIELD = b',"content":'
+PROVENANCE_FIELD = b',"internal_chat_message_metadata_passthrough":'
 
 
 def turn_activity(history, thread, turn, archived, now, item_activity):
@@ -98,6 +113,70 @@ def iso(stamp, timespec="seconds"):
     if not isinstance(stamp, (int, float)) or not 0 < stamp < 253402300799:
         return None
     return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec=timespec)
+
+
+def delivery(line, ordinal):
+    # The current compact rollout format places the native envelope ahead of
+    # the body. Decode only the envelope and provenance, never the body.
+    content_start = line.find(CONTENT_FIELD)
+    if (not 0 <= content_start <= 2048
+            or not line.startswith(MESSAGE_HEADER, content_start + len(CONTENT_FIELD))):
+        return None
+    provenance_start = line.rfind(PROVENANCE_FIELD)
+    if (provenance_start <= content_start or len(line) - provenance_start > 4096
+            or line[provenance_start - 1:provenance_start] != b"]"):
+        return None
+    try:
+        row = json.loads(line[:content_start] + line[provenance_start:])
+        item = row["payload"]
+        metadata = row["metadata"]
+        if (row["type"] != "response_item" or row["ordinal"] != ordinal + 1
+                or item["type"] != "agent_message" or metadata["client_authored"] is not False
+                or metadata.get("inherited_user_message")):
+            return None
+        provenance = item["internal_chat_message_metadata_passthrough"]["content_item_metadata"]
+        if not provenance or any(part["provenance"] != {"type": "tool", "namespace": "collaboration"}
+                                 for part in provenance):
+            return None
+        event_id, author, recipient = item["id"], item["author"], item["recipient"]
+        if (not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", event_id)
+                or not all(isinstance(path, str) and 0 < len(path) <= 512 for path in (author, recipient))):
+            return None
+        timestamp = row["timestamp"]
+        date = datetime.fromisoformat(timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp)
+        if date.tzinfo is not None:
+            return event_id, author, recipient, date.timestamp()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
+        return None
+
+
+def rollout_deliveries(data, truncated):
+    if truncated:
+        data = data.partition(b"\n")[2]
+    ordinal = None
+    for line in data.split(b"\n")[:-1]:
+        if ordinal is not None:
+            event = delivery(line, ordinal)
+            if event is not None:
+                yield event
+            ordinal = None
+        # The adjacent native marker establishes receipt. A send request,
+        # inherited item, task start, or agent completion is insufficient.
+        if len(line) <= 512 and DELIVERY_MARKER in line:
+            try:
+                marker = json.loads(line)
+                if (marker["type"] == "inter_agent_communication_metadata"
+                        and marker["payload"]["trigger_turn"] is False and type(marker["ordinal"]) is int):
+                    ordinal = marker["ordinal"]
+            except (KeyError, TypeError, ValueError, RecursionError):
+                continue
+
+
+def local_path(value):
+    # Codex can store the same local Windows drive path with a long-path prefix.
+    if value.startswith("\\\\?\\") and re.match(r"[A-Za-z]:\\", value[4:]):
+        value = value[4:]
+    return Path(value)
 
 
 def label(value, limit=80):
@@ -143,6 +222,7 @@ class Snapshot:
         self.lock = threading.Lock()
         self.cache = None
         self.cached_at = 0
+        self.message_sources = {}
 
     def alias(self, kind, raw):
         payload = (kind + "\0" + raw).encode("utf-8")
@@ -163,6 +243,101 @@ class Snapshot:
             except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
                 self.cache = None
                 raise
+
+    def source_deliveries(self, sessions, raw, rollout, cached):
+        if not isinstance(rollout, str) or not rollout:
+            return None
+        try:
+            path = local_path(rollout)
+            filename_suffix = "-" + raw + ".jsonl"
+            if (not path.is_relative_to(local_path(str(self.folder / "sessions"))) or ".." in path.parts
+                    or not path.name.endswith(filename_suffix)):
+                return None
+            path = local_path(str(path.resolve(strict=True)))
+            if not path.is_relative_to(sessions) or not path.name.endswith(filename_suffix):
+                return None
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            key = (path, info.st_size, info.st_mtime_ns)
+            if cached is not None and cached[0] == key:
+                return cached
+            offset = max(0, info.st_size - MESSAGE_TAIL_BYTES)
+            with path.open("rb") as stream:
+                stream.seek(offset)
+                data = stream.read(MESSAGE_TAIL_BYTES)
+            return key, tuple(rollout_deliveries(data, offset > 0))
+        except (OSError, ValueError, RuntimeError):
+            return None
+
+    def collect_messages(self, state, visible, now):
+        cutoff = now - MESSAGE_WINDOW_SECONDS
+        if not visible:
+            self.message_sources = {}
+            return []
+        placeholders = ",".join("?" for _ in visible)
+        try:
+            sources = state.execute(
+                f"SELECT id, agent_path, rollout_path, updated_at_ms FROM threads WHERE id IN ({placeholders})",
+                tuple(visible),
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if str(exc).startswith("no such column:"):
+                self.message_sources = {}
+                return []
+            raise
+
+        paths = {}
+        candidates = []
+        for row in sources:
+            raw = row["id"]
+            root, parent, activity_ms = visible[raw]
+            agent_path = row["agent_path"] or ("/root" if parent is None else None)
+            route = root, agent_path
+            paths[route] = None if route in paths else raw
+            recent_ms = max(activity_ms, row["updated_at_ms"] or 0)
+            if agent_path and row["rollout_path"] and recent_ms >= cutoff * 1000:
+                candidates.append((recent_ms, raw, agent_path, row["rollout_path"]))
+
+        self.message_sources, previous_sources = {}, self.message_sources
+        if not candidates:
+            return []
+        try:
+            sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
+        except (OSError, RuntimeError):
+            return []
+        messages = {}
+        families = {}
+        for _, raw, agent_path, rollout in sorted(candidates, reverse=True)[:MESSAGE_SOURCE_LIMIT]:
+            source = self.source_deliveries(sessions, raw, rollout, previous_sources.get(raw))
+            if source is None:
+                continue
+            self.message_sources[raw] = source
+            root, parent, _ = visible[raw]
+            for event_id, author, recipient, stamp in source[1]:
+                if recipient != agent_path or not cutoff <= stamp <= now:
+                    continue
+                sender = paths.get((root, author))
+                if sender is None or sender == raw:
+                    continue
+                sender_parent = visible[sender][1]
+                if sender != parent and (sender_parent is None or sender_parent not in (raw, parent)):
+                    continue
+                if sender_parent is not None:
+                    if sender_parent not in families:
+                        children = state.execute(MESSAGE_FAMILY_SQL, (sender_parent, MESSAGE_FAMILY_LIMIT + 1)).fetchall()
+                        family = {}
+                        if len(children) <= MESSAGE_FAMILY_LIMIT:
+                            for child in children:
+                                path = child["agent_path"]
+                                family[path] = None if path in family else child["id"]
+                        families[sender_parent] = family
+                    if families[sender_parent].get(author) != sender:
+                        continue
+                message_id = self.alias("message", raw + "\0" + event_id)
+                messages.setdefault(message_id, {"id": message_id, "from": self.alias("thread", sender),
+                                                 "to": self.alias("thread", raw), "at": iso(stamp, "milliseconds")})
+        return sorted(messages.values(), key=lambda item: (item["at"], item["id"]))[-MESSAGE_LIMIT:]
 
     def collect(self, state, history, now):
         # Older stores may have no item lifecycle columns or matching index.
@@ -261,6 +436,7 @@ class Snapshot:
                 members[member] = parent_cache[member]
 
         chats = []
+        message_nodes = {}
         for root, members in tree.items():
             # Prioritize paths to recently active descendants, then fill out
             # all other branches breadth first within the per-chat bound.
@@ -310,6 +486,7 @@ class Snapshot:
                     "completedAt": iso(turn["completed_at"]) if turn else None,
                 })
                 visible.add(raw)
+                message_nodes[raw] = (root, parent, stamp)
             if nodes:
                 root_node = nodes[0]
                 status = root_node["status"]
@@ -330,7 +507,9 @@ class Snapshot:
                  "An open turn with no recent evidence is unconfirmed and may still be working. Missing history shows as unknown.")
         if clipped:
             scope += " Some chats or branches are outside this snapshot."
-        return {"observedAt": iso(now, "milliseconds"), "chats": chats, "scope": scope}
+        return {"observedAt": iso(now, "milliseconds"), "chats": chats, "scope": scope,
+                "messageSession": self.alias("session", "messages"),
+                "messages": self.collect_messages(state, message_nodes, now)}
 
 
 class Server(ThreadingHTTPServer):

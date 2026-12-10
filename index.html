@@ -612,6 +612,15 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   20%, 77% { opacity: .86; }
   100% { stroke-dashoffset: -.8; opacity: 0; }
 }
+.live-message-arc {
+  fill: none;
+  stroke: var(--message-tone, #b9cbdf);
+  stroke-opacity: .45;
+  stroke-width: 1.3;
+  vector-effect: non-scaling-stroke;
+}
+.live-message-halo { fill: var(--message-tone, #b9cbdf); opacity: .34; }
+.live-message-core { fill: color-mix(in srgb, var(--message-tone, #b9cbdf) 82%, white); }
 .live-space-node, .live-space-fold {
   position: absolute;
   left: var(--x);
@@ -1351,6 +1360,8 @@ renderMotion();
   const pollInterval = 4000;
   const requestTimeout = 5000;
   const staleAfter = 9500;
+  const messageWindow = 3 * pollInterval;
+  const messageDuration = '900ms';
   const pageSize = 12;
   const timeFormat = new Intl.DateTimeFormat('en-GB', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Jakarta',
@@ -1374,6 +1385,8 @@ renderMotion();
   const diagram = get('live-space-viewport');
   const compactLayout = matchMedia('(max-width: 760px)');
   const folds = new Map();
+  const seenMessages = new Map();
+  let messageSession;
   const visibleMotion = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) target.classList.toggle('is-visible', isIntersecting);
   });
@@ -1396,6 +1409,7 @@ renderMotion();
   let staleTimer;
   let activeRequest;
   let inspecting = false;
+  let messageGraph;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -1755,6 +1769,89 @@ renderMotion();
     return path;
   }
 
+  function messageRoute(source, destination, width, height, direct) {
+    if (!direct) {
+      return edgePath([source.x * 100, source.y * 100], [destination.x * 100, destination.y * 100], width, height);
+    }
+    const x1 = source.x * width;
+    const y1 = source.y * height;
+    const x2 = destination.x * width;
+    const y2 = destination.y * height;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const distance = Math.hypot(dx, dy);
+    const bend = Math.min(44, distance * .22) / distance;
+    return 'M' + x1 + ',' + y1 + ' Q' + ((x1 + x2) / 2 - dy * bend) + ',' +
+      ((y1 + y2) / 2 + dx * bend) + ' ' + x2 + ',' + y2;
+  }
+
+  function addMessageLight(layer, route, sender, direct) {
+    const light = svgElement('g', { opacity: 0 });
+    const tone = modelTone(sender);
+    if (tone) light.style.setProperty('--message-tone', tone);
+    if (direct) light.append(svgElement('path', { d: route, class: 'live-message-arc' }));
+    const fade = svgElement('animate', {
+      attributeName: 'opacity', values: '0;1;1;0', keyTimes: '0;.09;.74;1', begin: 'indefinite', dur: messageDuration,
+    });
+    const travel = svgElement('animateMotion', { path: route, begin: 'indefinite', dur: messageDuration });
+    const dot = svgElement('g');
+    dot.append(
+      svgElement('circle', { r: 7, class: 'live-message-halo' }),
+      svgElement('circle', { r: 3.3, class: 'live-message-core' }),
+      travel,
+    );
+    light.append(fade, dot);
+    fade.addEventListener('endEvent', () => light.remove(), { once: true });
+    layer.append(light);
+    fade.beginElement();
+    travel.beginElement();
+  }
+
+  function showMessages(messages) {
+    if (!messages.length || !messageGraph || inspecting || wall.dataset.motion !== 'active') return;
+    const { stage, layer, nodes, width, height } = messageGraph;
+    const stageRect = stage.getBoundingClientRect();
+    const viewport = diagram.getBoundingClientRect();
+    const left = Math.max(0, viewport.left);
+    const top = Math.max(0, viewport.top);
+    const right = Math.min(document.documentElement.clientWidth, viewport.left + diagram.clientWidth);
+    const bottom = Math.min(document.documentElement.clientHeight, viewport.top + diagram.clientHeight);
+    // Test the star center against both the scrolling diagram and the page viewport.
+    function visible(item) {
+      if (!item) return false;
+      const x = stageRect.left + item.x * stageRect.width;
+      const y = stageRect.top + item.y * stageRect.height;
+      return x >= left && x < right && y >= top && y < bottom;
+    }
+    for (const { from, to } of messages) {
+      if (layer.childElementCount >= 8) break;
+      const source = nodes.get(from);
+      const destination = nodes.get(to);
+      if (!visible(source) || !visible(destination)) continue;
+      const direct = source.parent !== destination && destination.parent !== source;
+      addMessageLight(layer, messageRoute(source, destination, width, height, direct), source.node, direct);
+    }
+  }
+
+  function takeNewMessages(messages, observed, animate) {
+    const cutoff = Date.now() - messageWindow;
+    for (const [id, at] of seenMessages) {
+      if (at < cutoff) seenMessages.delete(id);
+    }
+    const fresh = [];
+    if (!Array.isArray(messages)) return fresh;
+    for (const message of messages) {
+      if (typeof message?.id !== 'string' || !message.id || seenMessages.has(message.id) ||
+          typeof message.from !== 'string' || typeof message.to !== 'string' || message.from === message.to ||
+          typeof message.at !== 'string') continue;
+      const at = Date.parse(message.at);
+      if (!Number.isFinite(at) || at < cutoff || at > observed + 2000) continue;
+      seenMessages.set(message.id, at);
+      if (animate) fresh.push({ from: message.from, to: message.to, at });
+    }
+    return fresh.sort((a, b) => b.at - a.at);
+  }
+
   function renderFocusSelection(chat) {
     const node = chat?.nodes.get(nodeId);
     const selection = get('live-focus-selection');
@@ -1821,6 +1918,7 @@ renderMotion();
     const top = sameChat ? diagram.scrollTop : 0;
     diagram.dataset.chatId = chat?.id ?? '';
     visibleMotion.disconnect();
+    messageGraph = undefined;
     diagram.replaceChildren();
     if (!chat?.main) {
       const message = chat ? 'No agents observed for this chat.' : emptyChatMessage();
@@ -1846,6 +1944,8 @@ renderMotion();
       viewBox: '0 0 ' + width + ' ' + height, preserveAspectRatio: 'none',
       class: 'live-space-lines', 'aria-hidden': 'true',
     });
+    const layer = svgElement('g', { class: 'live-message-lights' });
+    const nodes = new Map();
     stage.append(drawBackdrop(), lines);
     let refocus;
     for (const item of items) {
@@ -1857,6 +1957,7 @@ renderMotion();
           visibleMotion.observe(flow);
         }
       }
+      if (item.node) nodes.set(item.node.id, item);
       const control = item.node ? makeGraphNode(item) : makeFold(chat, item, opened);
       locationStyle(item, control);
       if ((hovered?.dataset.agentId && hovered.dataset.agentId === control.dataset.agentId) ||
@@ -1865,6 +1966,8 @@ renderMotion();
       }
       stage.append(control);
     }
+    lines.append(layer);
+    messageGraph = { stage, layer, nodes, width, height };
     diagram.append(stage);
     diagram.scrollLeft = left;
     diagram.scrollTop = top;
@@ -1942,6 +2045,7 @@ renderMotion();
     }
     if (unavailable) {
       visibleMotion.disconnect();
+      messageGraph = undefined;
       diagram.dataset.chatId = '';
       diagram.replaceChildren();
       renderFocusSelection();
@@ -2080,6 +2184,7 @@ renderMotion();
     button.disabled = reducedMotion.matches;
     button.title = reducedMotion.matches ? 'Motion is off because your system requests reduced motion' : '';
     wall.dataset.motion = allowed && live && !document.hidden && state === 'connected' ? 'active' : 'off';
+    if (wall.dataset.motion === 'off') messageGraph?.layer.replaceChildren();
   }
 
   function setState(next) {
@@ -2107,6 +2212,10 @@ renderMotion();
     const observed = Date.parse(data?.observedAt);
     if (!Number.isFinite(observed) || observed > Date.now() + 2000 ||
         typeof data.scope !== 'string' || !Array.isArray(data.chats)) throw new Error('Invalid observation');
+    const sameSession = messageSession === data.messageSession;
+    if (!sameSession) seenMessages.clear();
+    messageSession = data.messageSession;
+    const messages = takeNewMessages(data.messages, observed, state === 'connected' && sameSession);
     lastObservation = observed;
     get('live-receipt').textContent = 'Observed ' + showTime(observed);
     get('live-scope').textContent = data.scope;
@@ -2131,6 +2240,7 @@ renderMotion();
       return;
     }
     setState('connected');
+    showMessages(messages);
     staleTimer = setTimeout(() => {
       if (canPoll() && state === 'connected') setState('stale');
     }, remaining);
@@ -2220,6 +2330,7 @@ renderMotion();
     get('live-inspect-toggle').setAttribute('aria-pressed', inspecting);
     get('live-inspect').hidden = !inspecting;
     skyWall.hidden = inspecting;
+    if (inspecting) messageGraph?.layer.replaceChildren();
     renderChats();
   });
   reducedMotion.addEventListener('change', renderLiveMotion);
