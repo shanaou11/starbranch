@@ -48,3 +48,7 @@ Live reads committed metadata from the current account’s `~/.codex` state and 
 Each snapshot covers up to 12 recent unarchived chats and 64 nodes per chat. Discovery starts from the latest 96 turn entries, 96 thread updates and 12 eligible interactive chats. It follows up to 32 parent edges per seed and prioritizes recently active branches. A busy workspace can have more chats or agents than the wall shows.
 
 Live relies on the local data format written by Codex. If the viewer shows **Disconnected**, check that Codex has run under the same account and its state and turn-history databases and active SQLite sidecar files are available. A changed or unavailable message format can leave the wall working without message lights. Opening or reconnecting the wall establishes a fresh baseline for future deliveries. The demo works independently of these files.
+
+## License
+
+You can use and modify Starbranch in your own projects, including paid apps. Keep the copyright and permission notices with any copies or substantial portions of Starbranch. [MIT License](./LICENSE)
