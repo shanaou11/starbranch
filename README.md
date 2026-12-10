@@ -2,15 +2,16 @@
 
 Starbranch shows your local Codex chats as a wall of constellations. Each star is a chat or agent. Follow a branch to see who spawned whom, watch a grandchild work while its parent waits, or catch a light traveling between two agents when they exchange a message.
 
+**[Play demo](https://shanaou11.github.io/starbranch/)** · Open the sample chat wall in your browser.
+
 ![Starbranch’s offline demo showing a gold message light traveling from Sol to its sibling Terra in the Release review chat.](docs/demo.png)
 
 ## Try the demo
 
-1. Download [`index.html`](./index.html) with GitHub’s **Download raw file** button, or download and extract the repository ZIP.
-2. Open the saved `index.html` in your browser and press **Play**. On a smaller screen, scroll down to keep the **Release review** stars in view. Use **Replay** if you miss a light.
-3. Watch **Release review**. About three seconds in, Sol sends a light back to Astra. Around five seconds, a light crosses to Sol’s sibling Terra. Later, Luna-01 finishes and takes another assignment on the same star. Luna-02 appears on a new branch.
+1. Open the demo above and press **Play**. On a smaller screen, scroll down to keep the **Release review** stars in view. Use **Replay** if you miss a light.
+2. Watch **Release review**. About three seconds in, Sol sends a light back to Astra. Around five seconds, a light crosses to Sol’s sibling Terra. Later, Luna-01 finishes and takes another assignment on the same star. Luna-02 appears on a new branch.
 
-The demo runs offline with synthetic chats. All you need is the HTML file and a modern browser.
+The demo uses synthetic chats. To play offline, download [`index.html`](./index.html) with GitHub’s **Download raw file** button and open the saved file in your browser.
 
 ## Watch your own Codex chats
 
