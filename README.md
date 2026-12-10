@@ -39,13 +39,15 @@ Keep the terminal open while viewing. Press **Ctrl+C** there to stop the server.
 | **In progress · unconfirmed** | The turn is still open, but recent activity could not be confirmed. The agent may be waiting for a tool or still working. |
 | **Completed**, **Interrupted** or **Failed** | Codex recorded that outcome for the latest turn. **Unknown** means the collector could not identify a turn status. |
 
+**Busy** opens by default and shows up to 13 chats. **Focused** shows the large chat and up to two others. The count beside the project filter includes all matching chats in the current snapshot. Your browser remembers your layout separately for Live and Demo.
+
 The large diagram follows the most recently active running chat, including work by a descendant. Select a chat or agent to keep that chat in focus. **Follow latest** resumes automatic selection. Use the project filter to narrow the wall or **Inspect** for agent details.
 
 ## Local data and coverage
 
 Live reads committed metadata from the current account’s `~/.codex` state and turn-history SQLite databases. It also checks the ends of recent local session files for delivered-message records. The server binds to the loopback address and opens the databases read-only. Other programs on the same PC can request the viewer’s metadata, including displayed chat names and project labels. For a message light, the browser receives only an event ID, sender and recipient aliases, and the delivery time.
 
-Each snapshot covers up to 12 recent unarchived chats and 64 nodes per chat. Discovery starts from the latest 96 turn entries, 96 thread updates and 12 eligible interactive chats. It follows up to 32 parent edges per seed and prioritizes recently active branches. A busy workspace can have more chats or agents than the wall shows.
+Each snapshot covers up to 13 recent unarchived chats and 64 nodes per chat. Discovery starts from the latest 96 turn entries, 96 thread updates and 13 eligible interactive chats. It follows up to 32 parent edges per seed and prioritizes recently active branches. A busy workspace can have more chats or agents than the wall shows.
 
 Live relies on the local data format written by Codex. If the viewer shows **Disconnected**, check that Codex has run under the same account and its state and turn-history databases and active SQLite sidecar files are available. A changed or unavailable message format can leave the wall working without message lights. Opening or reconnecting the wall establishes a fresh baseline for future deliveries. The demo works independently of these files.
 

@@ -56,14 +56,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .model-legend li { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .model-legend li::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); }
-.total {
-  border-left: 1px solid #5b7087;
-  margin: 0;
-  padding-left: 20px;
-  color: var(--soft);
-  font-size: 16px;
-  white-space: nowrap;
-}
 .group { display: flex; align-items: center; background: #0c1622; border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 3px; }
 .group button, .replay, .motion { border: 1px solid transparent; border-radius: 8px; min-height: 38px; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .group button { background: transparent; padding: 0 11px; color: var(--soft); }
@@ -144,14 +136,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 @media (max-width: 760px) {
   .top { column-gap: 13px; margin-bottom: 12px; }
   .model-legend { order: 1; flex-basis: 100%; }
-  .total { padding-left: 12px; font-size: 14px; }
   .timeline { gap: 9px 11px; padding: 10px 11px; }
   .track-wrap { padding-left: 10px; }
 }
 @media (max-width: 460px) {
   .top { gap: 9px; }
   .brand svg { width: 29px; height: 29px; }
-  .total { padding-left: 9px; font-size: 13px; }
   .group button, .replay, .motion { font-size: 12px; padding-inline: 7px; }
   .timeline { grid-template-columns: auto minmax(0, 1fr); }
   .play-hint { max-width: 76px; }
@@ -460,7 +450,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .live-side-skies.is-busy { grid-template-columns: minmax(0, 1fr); }
   .live-side-skies.is-busy .live-sky-mini { min-height: 128px; }
   .live-side-skies.is-busy .live-mini-map { max-height: 52px; }
-  .live-other-skies { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
   .live-layout { grid-template-columns: minmax(0, 1fr); }
@@ -505,7 +494,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <li style="--swatch: var(--teal)">Terra<span class="sr-only"> teal</span></li>
       <li style="--swatch: var(--rose)">Luna<span class="sr-only"> rose</span></li>
     </ul>
-    <p class="total" id="active-count"></p>
     <button type="button" class="motion live-motion" id="live-motion" aria-pressed="true">Motion on</button>
     <button type="button" class="replay" id="restart" aria-label="Replay from the beginning" hidden><span aria-hidden="true">↻</span>Replay</button>
   </header>
@@ -534,9 +522,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     <div class="live-filters">
       <label>Project <select id="live-project"><option value="all">All projects</option></select></label>
       <p id="live-list-count" class="live-list-count"></p>
-      <div class="group" id="demo-controls" role="group" aria-label="Chat view">
-        <button type="button" id="focused" aria-pressed="true">Focused <span aria-hidden="true">·</span> 3</button>
-        <button type="button" id="busy" aria-pressed="false">Busy <span aria-hidden="true">·</span> 12</button>
+      <div class="group" role="group" aria-label="Chat view">
+        <button type="button" id="focused" aria-pressed="false">Focused</button>
+        <button type="button" id="busy" aria-pressed="true">Busy</button>
       </div>
       <button type="button" class="motion" id="live-follow" hidden>Follow latest</button>
       <button type="button" class="motion live-inspect-toggle" id="live-inspect-toggle" aria-pressed="false" aria-controls="live-inspect">Inspect</button>
@@ -675,6 +663,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         agent('terra-05', 'Terra', 'Low', 'astra-04', assignment('Check mobile layout')),
       ],
     },
+    { name: 'Link check', project: 'Studio', agents: [agent('sol-09', 'Sol', 'Low', null, assignment('Verify links', 0, 0))] },
     { name: 'Schedule notes', project: 'Operations', agents: [agent('sol-08', 'Sol', 'Low', null, assignment('Review schedule', 0, 0))] },
     {
       name: 'Archive tidy-up',
@@ -706,7 +695,14 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const canUseLive = location.protocol === 'http:' &&
     new Set(['127.0.0.1', 'localhost', '[::1]']).has(location.hostname) &&
     document.body.hasAttribute('data-live-server');
-  let demoView = 'focused';
+  function readWallView(source) {
+    try {
+      return localStorage.getItem('starbranch.wallView.' + source) === 'focused' ? 'focused' : 'busy';
+    } catch {
+      return 'busy';
+    }
+  }
+  const wallViews = { live: readWallView('live'), demo: readWallView('demo') };
   let elapsed = lunaReturns;
   let playback = 'preview';
   let replayTimer;
@@ -761,7 +757,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const staleAfter = 9500;
   const messageWindow = 3 * pollInterval;
   const messageDuration = '900ms';
-  const pageSize = 12;
+  const pageSize = 13;
   const timeFormat = new Intl.DateTimeFormat('en-GB', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Jakarta',
   });
@@ -1575,13 +1571,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       if (focusedChatId === chat.id) button.focus({ preventScroll: true });
     }
     list.scrollTop = scroll;
-    get('live-list-count').textContent = textCount(filtered.length, 'chat');
+    const running = filtered.filter(chat => chat.status === 'running').length;
+    get('live-list-count').textContent = running + ' running of ' + textCount(filtered.length, 'chat');
     const companions = visible.filter(chat => chat.id !== selection?.id);
-    const remaining = !live && demoView === 'focused' ? companions.slice(0, 2) : companions;
-    if (!live) {
-      const running = [selection, ...remaining].filter(chat => chat?.status === 'running').length;
-      get('active-count').textContent = textCount(running, 'active chat');
-    }
+    const remaining = wallViews[live ? 'live' : 'demo'] === 'focused' ? companions.slice(0, 2) : companions;
     get('live-pagination').hidden = numPages === 1;
     get('live-page').textContent = (page + 1) + ' / ' + numPages;
     get('live-prev').disabled = page === 0;
@@ -1821,10 +1814,20 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     renderTransport();
   }
 
-  function setDemoView(next) {
-    demoView = next;
+  function showWallView(next) {
     get('focused').setAttribute('aria-pressed', next === 'focused');
     get('busy').setAttribute('aria-pressed', next === 'busy');
+  }
+
+  function setWallView(next) {
+    const source = live ? 'live' : 'demo';
+    wallViews[source] = next;
+    try {
+      localStorage.setItem('starbranch.wallView.' + source, next);
+    } catch {
+      // The in-memory choice still works when browser storage is unavailable.
+    }
+    showWallView(next);
     renderChats();
   }
 
@@ -1887,8 +1890,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('live-scope').textContent = '';
     get('live-scope').hidden = true;
     get('demo-timeline').hidden = live;
-    get('demo-controls').hidden = live;
-    get('active-count').hidden = live;
+    showWallView(wallViews[live ? 'live' : 'demo']);
     get('restart').hidden = live;
     renderChats();
     if (live) {
@@ -1950,8 +1952,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       pauseReplay();
     }
   });
-  get('focused').addEventListener('click', () => setDemoView('focused'));
-  get('busy').addEventListener('click', () => setDemoView('busy'));
+  get('focused').addEventListener('click', () => setWallView('focused'));
+  get('busy').addEventListener('click', () => setWallView('busy'));
   get('restart').addEventListener('click', () => playReplay(true));
   get('transport').addEventListener('click', () => {
     if (playback === 'playing') pauseReplay();
