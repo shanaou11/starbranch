@@ -282,6 +282,20 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .live-inspector dt { color: var(--dim); font-size: .78rem; margin-bottom: 3px; }
 .live-inspector dd { margin: 0; font-size: .88rem; overflow-wrap: anywhere; }
+.live-turns {
+  border-top: 1px solid var(--border);
+  padding: 13px clamp(12px, 2vw, 23px) 18px;
+  background: #0a141ec0;
+}
+.live-turns h4 { margin: 0 0 8px; font-size: .95rem; }
+.live-turns :is(p, ol) { margin: 0; font-size: .85rem; }
+.live-turns p { color: var(--soft); }
+.live-turns ol { list-style: none; padding: 0; }
+.live-turns li { padding: 8px 0; }
+.live-turns li + li { border-top: 1px solid var(--border); }
+.live-turn-header, .live-turn-times { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.live-turn-times { margin-top: 4px; color: var(--soft); }
+.live-turn-assignment { color: var(--mint); font-size: .78rem; }
 .live-main .live-scope { margin-top: 13px; max-width: 105ch; }
 .live-filters, .live-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 14px; margin-block: 10px 13px; }
 .live-filters label { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: .88rem; }
@@ -558,6 +572,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         </header>
         <div class="live-branches" id="live-branches"></div>
         <dl class="live-inspector" id="live-inspector" aria-label="Selected agent details" hidden></dl>
+        <section class="live-turns" id="live-turns" aria-labelledby="live-turns-heading" hidden>
+          <h4 id="live-turns-heading">Recent turns</h4>
+          <p id="live-turns-note" role="status"></p>
+          <ol id="live-turns-list" role="list"></ol>
+        </section>
       </section>
     </div>
     <div class="live-navigation">
@@ -751,6 +770,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const projectSelect = get('live-project');
   const branches = get('live-branches');
   const inspector = get('live-inspector');
+  const turnsPanel = get('live-turns');
+  const turnsNote = get('live-turns-note');
+  const turnsList = get('live-turns-list');
   const connection = get('live-connection');
   const pollInterval = 4000;
   const requestTimeout = 5000;
@@ -804,6 +826,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   let staleTimer;
   let activeRequest;
   let inspecting = false;
+  let turnsAgent;
+  let turnsRequest;
+  let turnsFingerprint;
   let messageGraph;
   let livePreferences;
   let demoPreferences;
@@ -984,6 +1009,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 
   function renderInspector(chat) {
     const node = chat?.nodes.get(nodeId);
+    syncRecentTurns();
     inspector.replaceChildren();
     inspector.hidden = !node;
     if (!node) return;
@@ -1013,6 +1039,99 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       field.append(element('dt', '', name), detail);
       inspector.append(field);
     }
+  }
+
+  function cancelTurnsRequest() {
+    if (!turnsRequest) return;
+    const { controller, deadline } = turnsRequest;
+    turnsRequest = undefined;
+    clearTimeout(deadline);
+    controller.abort();
+  }
+
+  function setTurnsNote(message) {
+    if (turnsNote.textContent !== message) turnsNote.textContent = message;
+  }
+
+  function resetTurns(message = '') {
+    turnsFingerprint = undefined;
+    turnsList.replaceChildren();
+    setTurnsNote(message);
+  }
+
+  function renderRecentTurns(turns) {
+    const fingerprint = JSON.stringify(turns);
+    if (fingerprint === turnsFingerprint) return;
+    turnsFingerprint = fingerprint;
+    turnsList.replaceChildren(...turns.map(turn => {
+      const item = element('li');
+      const header = element('div', 'live-turn-header');
+      header.append(statusLabel(turn.status));
+      if (turn.fromParent === true) {
+        header.append(element('span', 'live-turn-assignment', 'New assignment from parent'));
+      }
+      const times = element('div', 'live-turn-times');
+      times.append(
+        element('span', '', 'Started ' + showTime(turn.startedAt, '· unknown')),
+        element('span', '', 'Completed ' + showTime(turn.completedAt, '· no completion observed')),
+      );
+      item.append(header, times);
+      return item;
+    }));
+    setTurnsNote(turns.length ? '' : 'No recent turns observed.');
+  }
+
+  function currentTurnsAgent() {
+    return live && inspecting && selectedChat?.nodes.has(nodeId) ? nodeId : undefined;
+  }
+
+  function canFetchTurns(agent) {
+    return agent && agent === currentTurnsAgent() && canPoll() && state === 'connected';
+  }
+
+  async function fetchRecentTurns(agent) {
+    const request = { controller: new AbortController() };
+    turnsRequest = request;
+    function fail() {
+      if (turnsRequest !== request) return;
+      cancelTurnsRequest();
+      if (canFetchTurns(agent)) resetTurns('Recent turns are unavailable. Retrying automatically.');
+    }
+    request.deadline = setTimeout(fail, requestTimeout);
+    try {
+      const response = await fetch('/api/turns/' + encodeURIComponent(agent), {
+        signal: request.controller.signal, cache: 'no-store', redirect: 'error', mode: 'same-origin',
+      });
+      if (!response.ok) throw new Error('Recent turns unavailable');
+      const data = await response.json();
+      if (turnsRequest !== request || !canFetchTurns(agent)) return;
+      if (data?.agentId !== agent || !Array.isArray(data.turns)) throw new Error('Invalid recent turns');
+      renderRecentTurns(data.turns.slice(0, 5));
+      clearTimeout(request.deadline);
+      turnsRequest = undefined;
+    } catch {
+      fail();
+    }
+  }
+
+  function syncRecentTurns(refresh = false) {
+    const agent = currentTurnsAgent();
+    turnsPanel.hidden = !agent;
+    if (agent !== turnsAgent) {
+      cancelTurnsRequest();
+      turnsAgent = agent;
+      resetTurns(agent ? 'Loading recent turns…' : '');
+      refresh = true;
+    }
+    if (!canFetchTurns(agent)) {
+      cancelTurnsRequest();
+      if (agent && !document.hidden) {
+        resetTurns(state === 'disconnected' || state === 'stale'
+          ? 'Recent turns are unavailable until the collector reconnects.' : 'Waiting for the live collector…');
+      }
+      return;
+    }
+    if (refresh && !turnsRequest) fetchRecentTurns(agent);
   }
 
   function modelFamily(model) {
@@ -1605,6 +1724,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('live-notice').textContent = message;
     get('live-notice').hidden = !message;
     renderWallMotion();
+    syncRecentTurns(next === 'connected');
   }
 
   function canPoll() {
@@ -1837,6 +1957,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('live-inspect').hidden = !next;
     skyWall.hidden = next;
     if (next) messageGraph?.layer.replaceChildren();
+    else syncRecentTurns();
   }
 
   function captureViewPreferences() {

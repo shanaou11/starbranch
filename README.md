@@ -43,7 +43,11 @@ Keep the terminal open while viewing. Press **Ctrl+C** there to stop the server.
 
 The large diagram follows the most recently active running chat, including work by a descendant. Select a chat or agent to keep that chat in focus. **Follow latest** resumes automatic selection. Use the project filter to narrow the wall or **Inspect** for agent details.
 
+In Live, open **Inspect** and select an agent to see up to five recent turns, newest first. Each row shows the turn’s status and available start and finish times. A second turn on the same agent can continue its earlier work. **New assignment from parent** appears only when Codex records a parent follow-up that Starbranch can tie to that specific turn. A row without that label leaves the trigger unspecified.
+
 ## Local data and coverage
+
+For Recent turns, Starbranch reads the selected agent’s turn metadata and checks a bounded portion of its session file at each indexed turn start for parent-assignment evidence. The browser receives turn aliases, status, timestamps and a parent-assignment flag. Task and message text stay out of the response.
 
 Live reads committed metadata from the current account’s `~/.codex` state and turn-history SQLite databases. It also checks the ends of recent local session files for delivered-message records. The server binds to the loopback address and opens the databases read-only. Other programs on the same PC can request the viewer’s metadata, including displayed chat names and project labels. For a message light, the browser receives only an event ID, sender and recipient aliases, and the delivery time.
 

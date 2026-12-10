@@ -33,6 +33,7 @@ MESSAGE_SOURCE_LIMIT = 96
 MESSAGE_TAIL_BYTES = 256 * 1024
 MESSAGE_LIMIT = 128
 MESSAGE_FAMILY_LIMIT = 256
+RECENT_TURN_LIMIT = 5
 INDEX = Path(__file__).with_name("index.html")
 
 # This predicate matches Codex's partial index for interactive chats. SQLite
@@ -55,10 +56,13 @@ THREAD_SQL = """
     FROM threads AS t LEFT JOIN projects AS p ON p.id = t.project_id
     WHERE t.id = ?
 """
-TURN_SQL = """
-    SELECT turn_id, status, started_at, completed_at FROM thread_turns
-    WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT 1
+TURN_FIELDS = "turn_id, status, started_at, completed_at"
+TURNS_SQL = """
+    SELECT {fields} FROM thread_turns
+    WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT ?
 """
+TURN_SQL = TURNS_SQL.format(fields=TURN_FIELDS)
+TURN_SOURCE_SQL = TURNS_SQL.format(fields=TURN_FIELDS + ", rollout_ordinal, rollout_byte_offset")
 ITEM_ACTIVITY_SQL = """
     SELECT max(coalesce(completed_at_ms, started_at_ms)) FROM (
         SELECT item_type, started_at_ms, completed_at_ms
@@ -78,10 +82,40 @@ MESSAGE_FAMILY_SQL = """
     FROM thread_spawn_edges AS e LEFT JOIN threads AS t ON t.id = e.child_thread_id
     WHERE e.parent_thread_id = ? LIMIT ?
 """
+PARENT_ASSIGNMENT_SQL = """
+    SELECT child.rollout_path, child.agent_path, parent.agent_path AS author,
+           edge.parent_thread_id AS grandparent
+    FROM thread_spawn_edges AS relation
+    JOIN threads AS child ON child.id = relation.child_thread_id
+    JOIN threads AS parent ON parent.id = relation.parent_thread_id
+    LEFT JOIN thread_spawn_edges AS edge ON edge.child_thread_id = parent.id
+    WHERE child.id = ? AND parent.id = ?
+"""
 DELIVERY_MARKER = b'"type":"inter_agent_communication_metadata"'
 MESSAGE_HEADER = b'[{"type":"input_text","text":"Message Type: MESSAGE\\n'
+ASSIGNMENT_HEADER = b'[{"type":"input_text","text":"Message Type: NEW_TASK\\n'
 CONTENT_FIELD = b',"content":'
 PROVENANCE_FIELD = b',"internal_chat_message_metadata_passthrough":'
+TURN_START_HEADER = re.compile(
+    rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),'
+    rb'"type":"event_msg","payload":\{"type":"task_started"[,}]'
+)
+TURN_CONTEXT_HEADER = re.compile(
+    rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),'
+    rb'"type":"turn_context","payload":\{"turn_id":'
+)
+
+
+def has_item_activity(history):
+    # Preparing this query checks support without reading any turn items.
+    try:
+        history.execute("EXPLAIN " + ITEM_ACTIVITY_SQL, dict.fromkeys(
+            ("thread", "turn", "limit", "turn_start", "now"), 0))
+        return True
+    except sqlite3.OperationalError as exc:
+        if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
+            raise
+        return False
 
 
 def turn_activity(history, thread, turn, archived, now, item_activity):
@@ -115,26 +149,27 @@ def iso(stamp, timespec="seconds"):
     return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec=timespec)
 
 
-def delivery(line, ordinal):
+def delivery(line, ordinal, header=MESSAGE_HEADER, turn_id=None):
     # The current compact rollout format places the native envelope ahead of
     # the body. Decode only the envelope and provenance, never the body.
-    content_start = line.find(CONTENT_FIELD)
-    if (not 0 <= content_start <= 2048
-            or not line.startswith(MESSAGE_HEADER, content_start + len(CONTENT_FIELD))):
+    content_start = line.find(CONTENT_FIELD, 0, 2048 + len(CONTENT_FIELD))
+    if content_start == -1 or not line.startswith(header, content_start + len(CONTENT_FIELD)):
         return None
-    provenance_start = line.rfind(PROVENANCE_FIELD)
-    if (provenance_start <= content_start or len(line) - provenance_start > 4096
-            or line[provenance_start - 1:provenance_start] != b"]"):
+    provenance_start = line.rfind(PROVENANCE_FIELD, max(0, len(line) - 4096))
+    if provenance_start <= content_start or line[provenance_start - 1:provenance_start] != b"]":
         return None
     try:
         row = json.loads(line[:content_start] + line[provenance_start:])
         item = row["payload"]
         metadata = row["metadata"]
-        if (row["type"] != "response_item" or row["ordinal"] != ordinal + 1
+        if (row["type"] != "response_item" or type(row["ordinal"]) is not int or row["ordinal"] != ordinal + 1
                 or item["type"] != "agent_message" or metadata["client_authored"] is not False
                 or metadata.get("inherited_user_message")):
             return None
-        provenance = item["internal_chat_message_metadata_passthrough"]["content_item_metadata"]
+        passthrough = item["internal_chat_message_metadata_passthrough"]
+        if turn_id is not None and passthrough["turn_id"] != turn_id:
+            return None
+        provenance = passthrough["content_item_metadata"]
         if not provenance or any(part["provenance"] != {"type": "tool", "namespace": "collaboration"}
                                  for part in provenance):
             return None
@@ -170,6 +205,45 @@ def rollout_deliveries(data, truncated):
                     ordinal = marker["ordinal"]
             except (KeyError, TypeError, ValueError, RecursionError):
                 continue
+
+
+def parent_assignment(stream, turn, author, recipient):
+    # Seek to the indexed turn start. Accept only the observed native sequence
+    # and its exact turn IDs. Decode the envelope and provenance without the body.
+    ordinal, offset = turn["rollout_ordinal"], turn["rollout_byte_offset"]
+    if type(offset) is not int or offset < 0 or type(ordinal) is not int or ordinal < 0:
+        return False
+    try:
+        stream.seek(offset)
+        start = stream.readline(2048)
+        start_header = TURN_START_HEADER.match(start)
+        turn_id = turn["turn_id"]
+        if not start.endswith(b"\n") or start_header is None or int(start_header[1]) != ordinal:
+            return False
+        started = json.loads(start)
+        if (started["type"] != "event_msg" or started["payload"]["type"] != "task_started"
+                or started["ordinal"] != ordinal or started["payload"]["turn_id"] != turn_id):
+            return False
+        context = stream.readline(65536)
+        context_header = TURN_CONTEXT_HEADER.match(context)
+        if (not context.endswith(b"\n") or context_header is None or int(context_header[1]) != ordinal + 1
+                or not context.startswith(json.dumps(turn_id).encode() + b",", context_header.end())):
+            return False
+        marker_line = stream.readline(512)
+        if not marker_line.endswith(b"\n") or DELIVERY_MARKER not in marker_line:
+            return False
+        marker = json.loads(marker_line)
+        if (marker["type"] != "inter_agent_communication_metadata" or type(marker["ordinal"]) is not int
+                or marker["ordinal"] != ordinal + 2 or marker["payload"]["trigger_turn"] is not True
+                or len(marker["payload"]) != 1):
+            return False
+        message = stream.readline(MESSAGE_TAIL_BYTES)
+        if not message.endswith(b"\n"):
+            return False
+        event = delivery(message, ordinal + 2, ASSIGNMENT_HEADER, turn_id)
+        return event is not None and (event[1], event[2]) == (author, recipient)
+    except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return False
 
 
 def local_path(value):
@@ -223,6 +297,7 @@ class Snapshot:
         self.cache = None
         self.cached_at = 0
         self.message_sources = {}
+        self.turn_nodes = {}
 
     def alias(self, kind, raw):
         payload = (kind + "\0" + raw).encode("utf-8")
@@ -230,21 +305,27 @@ class Snapshot:
 
     def read(self):
         with self.lock:
-            tick = time.monotonic()
-            if self.cache is not None and tick - self.cached_at < CACHE_SECONDS:
-                return self.cache
-            try:
-                with reader(self.folder / "state_5.sqlite") as state, reader(self.folder / "thread_history_1.sqlite") as history:
-                    now = time.time()
-                    result = self.collect(state, history, now)
-                self.cache = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode()
-                self.cached_at = tick
-                return self.cache
-            except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
-                self.cache = None
-                raise
+            return self._read_locked()
 
-    def source_deliveries(self, sessions, raw, rollout, cached):
+    def _read_locked(self):
+        tick = time.monotonic()
+        if self.cache is not None and tick - self.cached_at < CACHE_SECONDS:
+            return self.cache
+        try:
+            turn_nodes = {}
+            with reader(self.folder / "state_5.sqlite") as state, reader(self.folder / "thread_history_1.sqlite") as history:
+                now = time.time()
+                result = self.collect(state, history, now, turn_nodes)
+            self.cache = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode()
+            self.turn_nodes = turn_nodes
+            self.cached_at = tick
+            return self.cache
+        except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
+            self.cache = None
+            self.turn_nodes = {}
+            raise
+
+    def rollout_file(self, sessions, raw, rollout):
         if not isinstance(rollout, str) or not rollout:
             return None
         try:
@@ -259,6 +340,16 @@ class Snapshot:
             info = path.stat()
             if not stat.S_ISREG(info.st_mode):
                 return None
+            return path, info
+        except (OSError, ValueError, RuntimeError):
+            return None
+
+    def source_deliveries(self, sessions, raw, rollout, cached):
+        source = self.rollout_file(sessions, raw, rollout)
+        if source is None:
+            return None
+        path, info = source
+        try:
             key = (path, info.st_size, info.st_mtime_ns)
             if cached is not None and cached[0] == key:
                 return cached
@@ -339,17 +430,72 @@ class Snapshot:
                                                  "to": self.alias("thread", raw), "at": iso(stamp, "milliseconds")})
         return sorted(messages.values(), key=lambda item: (item["at"], item["id"]))[-MESSAGE_LIMIT:]
 
-    def collect(self, state, history, now):
-        # Older stores may have no item lifecycle columns or matching index.
-        # Prepare once per snapshot without executing or scanning any items.
+    def assigned_turns(self, raw, parent, turns):
         try:
-            history.execute("EXPLAIN " + ITEM_ACTIVITY_SQL, dict.fromkeys(
-                ("thread", "turn", "limit", "turn_start", "now"), 0))
-            item_activity = True
-        except sqlite3.OperationalError as exc:
-            if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
-                raise
-            item_activity = False
+            with reader(self.folder / "state_5.sqlite") as state:
+                row = state.execute(PARENT_ASSIGNMENT_SQL, (raw, parent)).fetchone()
+                if row is None or not row["agent_path"]:
+                    return set()
+                grandparent = row["grandparent"]
+                author = row["author"] or ("/root" if grandparent is None else None)
+                if not author or author == row["agent_path"]:
+                    return set()
+                if grandparent is not None:
+                    # Agent paths can be reused within a family. Skip ambiguous senders.
+                    family = state.execute(MESSAGE_FAMILY_SQL, (grandparent, MESSAGE_FAMILY_LIMIT + 1)).fetchall()
+                    if (len(family) > MESSAGE_FAMILY_LIMIT
+                            or [child["id"] for child in family if child["agent_path"] == author] != [parent]):
+                        return set()
+            sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
+            source = self.rollout_file(sessions, raw, row["rollout_path"])
+            if source is None:
+                return set()
+            with source[0].open("rb") as stream:
+                return {turn["turn_id"] for turn in turns if parent_assignment(stream, turn, author, row["agent_path"])}
+        except (sqlite3.Error, OSError, ValueError, RuntimeError):
+            return set()
+
+    def read_turns(self, agent_id):
+        with self.lock:
+            if agent_id not in self.turn_nodes:
+                return None
+            # Detail requests share the wall's visibility and expiry even if
+            # no client is polling the wall. Unknown aliases never refresh it.
+            self._read_locked()
+            node = self.turn_nodes.get(agent_id)
+        if node is None:
+            return None
+        raw, parent, archived = node
+        with reader(self.folder / "thread_history_1.sqlite") as history:
+            source_supported = parent is not None
+            if source_supported:
+                try:
+                    turns = history.execute(TURN_SOURCE_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
+                except sqlite3.OperationalError as exc:
+                    if not str(exc).startswith("no such column:"):
+                        raise
+                    source_supported = False
+            if not source_supported:
+                turns = history.execute(TURN_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
+            now = time.time()
+            item_activity = any(turn["status"] == "inProgress" for turn in turns) and has_item_activity(history)
+            result = [{
+                "id": self.alias("turn", turn["turn_id"]),
+                "status": turn_activity(history, raw, turn, archived, now, item_activity)[0],
+                "startedAt": iso(turn["started_at"]), "completedAt": iso(turn["completed_at"]),
+                "fromParent": False,
+            } for turn in turns]
+        if source_supported and turns:
+            assigned = self.assigned_turns(raw, parent, turns)
+            for turn, detail in zip(turns, result):
+                detail["fromParent"] = turn["turn_id"] in assigned
+        with self.lock:
+            if self.turn_nodes.get(agent_id) != node:
+                return None
+        return {"agentId": agent_id, "turns": result}
+
+    def collect(self, state, history, now, turn_nodes=None):
+        item_activity = has_item_activity(history)
         # Each seed query traverses an ordered index (rowid for new turns).
         # Resolve helper activity back to its root even if the root is old.
         turns = history.execute(
@@ -405,7 +551,7 @@ class Snapshot:
 
         def activity(raw, archived=None):
             if raw not in activities:
-                turn = history.execute(TURN_SQL, (raw,)).fetchone()
+                turn = history.execute(TURN_SQL, (raw, 1)).fetchone()
                 if archived is None and turn and turn["status"] == "inProgress":
                     flag = state.execute("SELECT archived FROM threads WHERE id = ?", (raw,)).fetchone()
                     archived = flag is None or flag[0]
@@ -486,6 +632,8 @@ class Snapshot:
                     "completedAt": iso(turn["completed_at"]) if turn else None,
                 })
                 visible.add(raw)
+                if turn_nodes is not None:
+                    turn_nodes[node_id] = raw, parent, row["archived"]
                 message_nodes[raw] = (root, parent, stamp)
             if nodes:
                 root_node = nodes[0]
@@ -574,6 +722,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, page, "text/html")
             elif self.path == "/api/live":
                 self.reply(200, self.server.snapshot.read(), "application/json")
+            elif (match := re.fullmatch(r"/api/turns/([0-9a-f]{24})", self.path)) is not None:
+                turns = self.server.snapshot.read_turns(match[1])
+                if turns is None:
+                    self.send_error(404)
+                else:
+                    payload = json.dumps(turns, ensure_ascii=True, separators=(",", ":")).encode()
+                    self.reply(200, payload, "application/json")
             else:
                 self.send_error(404)
         except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
