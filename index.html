@@ -58,21 +58,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .model-legend li::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); }
 .total {
   border-left: 1px solid #5b7087;
+  margin: 0;
   padding-left: 20px;
   color: var(--soft);
   font-size: 16px;
   white-space: nowrap;
 }
-.demo {
-  border: 1px solid #a47154;
-  background: #302019;
-  color: #ffd0a3;
-  padding: 4px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 650;
-}
-.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-left: auto; }
 .group { display: flex; align-items: center; background: #0c1622; border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 3px; }
 .group button, .replay, .motion { border: 1px solid transparent; border-radius: 8px; min-height: 38px; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .group button { background: transparent; padding: 0 11px; color: var(--soft); }
@@ -90,216 +81,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .motion:disabled { cursor: default; }
 .replay:hover, .transport:hover { background: #194045; }
 .replay span { font-size: 20px; vertical-align: -.08em; margin-right: 4px; }
-.board { display: grid; gap: 13px; }
-.board[data-mode="focused"] { grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-.board[data-mode="busy"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.chat {
-  --frame: #5b8d9d;
-  --accent: var(--mint);
-  --cloud: #1dafb0;
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 240px;
-  background: #09111b;
-  border: 1px solid var(--frame);
-  border-radius: 15px;
-}
-.chat[data-tone="gold"] { --accent: var(--gold); --frame: #876b56; --cloud: #b16a3f; }
-.chat[data-tone="violet"] { --accent: var(--violet); --frame: #7772a3; --cloud: #6751bd; }
-.chat[data-tone="rose"] { --accent: var(--rose); --frame: #8d677d; --cloud: #a5436c; }
-.chat.is-selected { --frame: #79edde; box-shadow: 0 0 25px #4fedd31c, inset 0 0 25px #4fedd30c; }
-.board[data-mode="focused"] .chat.is-selected {
-  grid-column: 1;
-  grid-row: span 2;
-  min-height: clamp(510px, 61vh, 700px);
-}
-.board[data-mode="busy"] .chat { min-height: 170px; }
-.board[data-mode="busy"] .chat.is-expanded {
-  grid-column: 1 / -1;
-  min-height: clamp(390px, 58vh, 550px);
-}
-.sky, .graph-lines {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  inset: 0;
-  pointer-events: none;
-}
-.sky { z-index: -1; background: radial-gradient(ellipse at 14% 95%, color-mix(in srgb, var(--cloud) 17%, transparent), transparent 49%), radial-gradient(ellipse at 101% 53%, color-mix(in srgb, #a76849 14%, transparent), transparent 42%); }
-.chat-title {
-  display: flex;
-  align-items: flex-start;
-  text-align: left;
-  gap: 12px;
-  border: 0;
-  background: transparent;
-  padding: 16px 18px 1px;
-  min-width: 0;
-  font-size: clamp(18px, 2.2vw, 28px);
-  font-weight: 700;
-  letter-spacing: -.027em;
-  line-height: 1.13;
-}
-.chat-title:focus-visible { outline-offset: -5px; }
-.chat-title::before { content: ''; background: var(--accent); width: 5px; height: 1em; margin-top: .08em; border-radius: 2px; flex: 0 0 auto; }
-.chat-title:hover .chat-name { color: var(--accent); }
-.chat-name { overflow-wrap: anywhere; }
-.chat-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 5px 16px 0 35px;
-  color: var(--soft);
-  font-size: 13px;
-  line-height: 1.3;
-}
-.branch-counts { margin: 0; }
-.chat-status { color: var(--mint); font-weight: 650; }
-.chat-status[data-running="true"] { color: var(--gold); }
-.expand {
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 3px 8px;
-  min-height: 31px;
-  color: var(--soft);
-  background: #101c2a;
-  font-size: 12px;
-  font-weight: 650;
-}
-.expand:hover, .expand[aria-expanded="true"] { color: var(--mint); border-color: #477f79; }
-.board[data-mode="focused"] .is-selected .chat-title { font-size: clamp(26px, 3.2vw, 47px); padding: 23px 24px 2px; }
-.board[data-mode="focused"] .is-selected .chat-title::before { width: 7px; }
-.board[data-mode="focused"] .is-selected .chat-meta { font-size: clamp(15px, 1.4vw, 20px); margin-left: 43px; }
-.board[data-mode="busy"] .chat-title { font-size: clamp(17px, 1.6vw, 22px); }
-.chart { position: relative; flex: 1; min-height: 105px; margin: 0 13px; }
-.chat.is-expanded .chart { margin-top: 16px; }
-.graph-lines { overflow: visible; }
-.graph-lines path { fill: none; stroke: var(--tone); stroke-width: 1.65; opacity: .85; }
-.graph-lines .pulse {
-  opacity: 0;
-  stroke: color-mix(in srgb, var(--tone), white 62%);
-  stroke-width: 3.8;
-  stroke-linecap: round;
-  stroke-dasharray: .16 1.84;
-}
-.board[data-motion="active"] .is-expanded .connection[data-status="Running"] .pulse {
-  animation: branch-pulse 2s linear infinite;
-}
-@keyframes branch-pulse {
-  0% { stroke-dashoffset: .16; opacity: 0; }
-  19% { opacity: .98; }
-  80% { opacity: .98; }
-  100% { stroke-dashoffset: -1; opacity: 0; }
-}
-.node {
-  --size: 38px;
-  position: absolute;
-  left: var(--x);
-  top: var(--y);
-  transform: translate(-50%, -50%);
-  appearance: none;
-  border: 0;
-  padding: 0;
-  width: max(44px, var(--size));
-  height: max(44px, var(--size));
-  display: grid;
-  place-items: center;
-  background: transparent;
-  color: var(--tone);
-  border-radius: 50%;
-}
-.node[data-model="Astra"] { --size: 45px; }
-.node[data-status="Complete"] { --glow: 6px; filter: saturate(.72); }
-.node[aria-pressed="true"] { z-index: 2; }
-.star { width: var(--size); height: var(--size); pointer-events: none; overflow: visible; }
-:is(.star, .live-star) .halo { fill: currentColor; opacity: .12; filter: blur(4px); }
-:is(.star, .live-star) .shine { fill: currentColor; filter: drop-shadow(0 0 var(--glow, 9px) currentColor); }
-:is(.star, .live-star) .nucleus { fill: #fff6ed; opacity: .92; }
-.node .ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: .27; }
-.node .selection-ring { stroke: currentColor; fill: none; stroke-width: .8; opacity: 0; }
-.node:hover .selection-ring, .node[aria-pressed="true"] .selection-ring { opacity: .87; }
-.root-pulse {
-  fill: none;
-  stroke: currentColor;
-  opacity: 0;
-  stroke-width: 1.5;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.board[data-motion="active"] .is-expanded .node[data-root="true"][data-status="Running"] .root-pulse {
-  animation: root-pulse 2s ease-in-out infinite;
-}
-@keyframes root-pulse {
-  0%, 100% { opacity: .18; transform: scale(.77); }
-  55% { opacity: .68; transform: scale(1.18); }
-}
-.marker {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  display: grid;
-  place-items: center;
-  height: 17px;
-  width: 17px;
-  border-radius: 50%;
-  color: var(--tone);
-  border: 1px solid currentColor;
-  background: #0a1420;
-  font-size: 10px;
-  line-height: 1;
-  font-weight: 700;
-}
-.node[data-status="Complete"] .marker { color: var(--mint); }
-.node-label {
-  display: none;
-  position: absolute;
-  width: max-content;
-  color: var(--text);
-  text-shadow: 0 1px 5px #000, 0 0 14px #000;
-  text-align: left;
-  pointer-events: none;
-}
-.node-label strong { display: block; font-size: clamp(13px, 1.56vw, 22px); line-height: 1.14; letter-spacing: -.025em; }
-.node-label small { color: var(--soft); font-size: clamp(11px, 1.15vw, 15px); display: block; margin-top: 4px; }
-.chat.is-expanded .node { --size: 58px; }
-.chat.is-expanded .node[data-model="Astra"] { --size: 70px; }
-.chat.is-expanded .node-label { display: block; left: calc(50% + 31px); top: 50%; transform: translateY(-50%); }
-.chat.is-expanded .node[data-label="below"] .node-label { top: calc(50% + 37px); left: 50%; transform: translateX(-50%); text-align: center; }
-.chat.is-expanded .node[data-label="above"] .node-label { top: auto; bottom: calc(50% + 31px); left: 50%; transform: translateX(-50%); text-align: center; }
-.board[data-mode="focused"] .chat:not(.is-expanded) .node[data-label="below"][data-solo="true"] .node-label { display: block; top: 100%; left: 50%; transform: translateX(-50%); text-align: center; }
-.board[data-mode="busy"] .chat:not(.is-expanded) .node { --size: 30px; }
-.board[data-mode="busy"] .chat:not(.is-expanded) .node[data-model="Astra"] { --size: 36px; }
-.board[data-mode="busy"] .chat:not(.is-expanded) .marker { width: 15px; height: 15px; font-size: 9px; }
-.inspector {
-  display: grid;
-  grid-template-columns: minmax(145px, 1.4fr) minmax(65px, .7fr) minmax(55px, .55fr) minmax(55px, .55fr) minmax(82px, .75fr) minmax(132px, 1.15fr);
-  column-gap: 19px;
-  row-gap: 10px;
-  margin: 12px 0 0;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  padding: 12px 17px;
-  background: #0c1622;
-}
-.inspector > div { min-width: 0; }
-.inspector .history {
-  grid-column: 1 / -1;
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-}
-#agent-id { color: var(--soft); font-variant-numeric: tabular-nums; }
-#history { color: var(--soft); }
-#status[data-status="Pending"] { color: var(--soft); }
-.inspector dt { color: var(--dim); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 4px; }
-.inspector dd { margin: 0; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
-#assignment { font-weight: 650; }
-#status { color: var(--mint); }
-#status[data-status="Running"] { color: var(--gold); }
+.live-star .halo { fill: currentColor; opacity: .12; filter: blur(4px); }
+.live-star .shine { fill: currentColor; filter: drop-shadow(0 0 var(--glow, 9px) currentColor); }
+.live-star .nucleus { fill: #fff6ed; opacity: .92; }
 .timeline {
   display: grid;
   grid-template-columns: auto minmax(82px, 1fr) auto;
@@ -357,27 +141,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .mode::before { content: ''; width: 6px; height: 6px; border-radius: 50%; display: inline-block; vertical-align: .08em; margin-right: 6px; background: currentColor; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
-@media (max-width: 1100px) {
-  .board[data-mode="busy"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .board[data-mode="focused"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-  .chat.is-expanded .node { --size: 45px; }
-  .chat.is-expanded .node[data-model="Astra"] { --size: 53px; }
-  .chat.is-expanded .node-label { left: calc(50% + 23px); }
-}
 @media (max-width: 760px) {
   .top { column-gap: 13px; margin-bottom: 12px; }
   .model-legend { order: 1; flex-basis: 100%; }
   .total { padding-left: 12px; font-size: 14px; }
-  .toolbar { margin-left: 0; }
-  .board[data-mode="focused"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
-  .board[data-mode="focused"] .chat.is-selected { grid-column: 1 / -1; grid-row: auto; min-height: 375px; }
-  .chat { min-height: 175px; }
-  .chat.is-expanded .chart { margin-top: 32px; }
-  .board[data-mode="busy"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  main:has(.board[data-mode="busy"]) { display: flex; flex-direction: column; }
-  .board[data-mode="busy"] ~ .inspector { position: sticky; top: 0; z-index: 3; order: -1; margin: 0 0 12px; }
-  .inspector { column-gap: 13px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .inspector > div:first-child { grid-column: 1 / -1; }
   .timeline { gap: 9px 11px; padding: 10px 11px; }
   .track-wrap { padding-left: 10px; }
 }
@@ -385,21 +152,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .top { gap: 9px; }
   .brand svg { width: 29px; height: 29px; }
   .total { padding-left: 9px; font-size: 13px; }
-  .demo { padding-inline: 7px; }
-  .toolbar { width: 100%; justify-content: space-between; gap: 5px; }
   .group button, .replay, .motion { font-size: 12px; padding-inline: 7px; }
-  .chat-title { font-size: 17px; gap: 7px; padding-inline: 9px; }
-  .chat-meta { margin-left: 21px; font-size: 11px; }
-  .board[data-mode="focused"] .is-selected .chat-title { padding-left: 14px; }
-  .board[data-mode="focused"] .is-selected .chat-meta { margin-left: 34px; }
-  .board[data-mode="busy"] .chat-title { padding-inline: 9px; }
-  .chart { margin: 0 4px; container-type: inline-size; }
-  .chat.is-expanded .node-label { left: 50%; top: 100%; transform: translateX(-50%); text-align: center; max-width: calc(var(--label-limit) - 8px); text-wrap: balance; overflow-wrap: anywhere; }
-  .chat.is-expanded .node[data-label="below"] .node-label { top: 100%; }
-  .chat.is-expanded .node[data-label="above"] .node-label { top: auto; bottom: 100%; }
-  .chat.is-expanded .node-label strong { font-size: 12px; }
-  .chat.is-expanded .node-label small { margin-top: 1px; }
-  .inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .timeline { grid-template-columns: auto minmax(0, 1fr); }
   .play-hint { max-width: 76px; }
   .timeline .mode { grid-column: 2; grid-row: 2; }
@@ -421,6 +174,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   font-size: .85rem;
 }
 .live-connection[data-state="connected"] { color: var(--mint); border-color: #477f79; }
+.live-connection[data-state="demo"] { color: var(--gold); border-color: #876b56; }
 .live-connection:is([data-state="stale"], [data-state="disconnected"]) { color: var(--gold); border-color: #876b56; }
 .live-main .live-notice {
   background: #302019;
@@ -733,11 +487,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <path id="four-point-star" d="M0 -24 Q1.7 -6.5 6 -3 Q10 -1.1 24 0 Q9 1.3 5 4 Q1.8 7.2 0 24 Q-1.8 7.2 -5 4 Q-9 1.3 -24 0 Q-10 -1.1 -6 -3 Q-1.7 -6.5 0 -24Z"/>
-    <g id="orbit">
-      <circle cx="500" cy="275" r="452" fill="none" stroke="#a9c1ce" stroke-opacity=".52" stroke-width="1.2" stroke-dasharray="1.5 7"/>
-      <path d="M29 49v23M17 60h24M964 484v25M952 496h24M942 43v22M931 54h22M43 496v25M31 508h24" fill="none" stroke="#b2ccd8" stroke-opacity=".44"/>
-      <path d="M5 85v372M995 85v372" fill="none" stroke="#b2ccd8" stroke-opacity=".45" stroke-width="12" stroke-dasharray="1 29"/>
-    </g>
   </defs>
 </svg>
 <div class="shell">
@@ -756,30 +505,20 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <li style="--swatch: var(--teal)">Terra<span class="sr-only"> teal</span></li>
       <li style="--swatch: var(--rose)">Luna<span class="sr-only"> rose</span></li>
     </ul>
-    <div class="total" id="active-count">3 active chats</div>
-    <span class="demo" id="demo-badge">Demo</span>
-    <button type="button" class="motion live-motion" id="live-motion" aria-pressed="true" hidden>Motion on</button>
-    <div class="toolbar" id="demo-controls">
-      <div class="group" role="group" aria-label="Chat view">
-        <button type="button" id="focused" aria-pressed="true">Focused <span aria-hidden="true">·</span> 3</button>
-        <button type="button" id="busy" aria-pressed="false">Busy <span aria-hidden="true">·</span> 12</button>
-      </div>
-      <button type="button" class="motion" id="motion" aria-label="Motion" aria-pressed="true">Motion on</button>
-      <button type="button" class="replay" id="restart" aria-label="Replay from the beginning"><span aria-hidden="true">↻</span>Replay</button>
-    </div>
+    <p class="total" id="active-count"></p>
+    <button type="button" class="motion live-motion" id="live-motion" aria-pressed="true">Motion on</button>
+    <button type="button" class="replay" id="restart" aria-label="Replay from the beginning" hidden><span aria-hidden="true">↻</span>Replay</button>
   </header>
-  <main id="demo-main">
-    <section class="board" data-mode="focused" id="board" aria-label="Chat constellations"></section>
-    <dl class="inspector" aria-label="Selected agent details">
-      <div><dt>Assignment</dt><dd id="assignment"></dd></div>
-      <div><dt>Agent ID</dt><dd id="agent-id"></dd></div>
-      <div><dt>Model</dt><dd id="model"></dd></div>
-      <div><dt>Effort</dt><dd id="effort"></dd></div>
-      <div><dt>Status</dt><dd id="status"></dd></div>
-      <div><dt>Parent</dt><dd id="parent"></dd></div>
-      <div class="history"><dt>Completed assignments</dt><dd id="history"></dd></div>
-    </dl>
-    <section class="timeline" aria-label="Demo timeline">
+  <main id="live-main" class="live-main" data-motion="off">
+    <header class="live-header">
+      <div>
+        <h2 id="wall-title">Demo chat wall</h2>
+        <p id="live-receipt" class="live-receipt">Synthetic chats and messages</p>
+      </div>
+      <p class="live-connection" id="live-connection" role="status" data-state="demo">Offline demo</p>
+    </header>
+    <p class="live-notice" id="live-notice" hidden></p>
+    <section class="timeline" id="demo-timeline" aria-label="Demo timeline">
       <button type="button" class="transport" id="transport">
         <span class="icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path id="transport-icon" d="M5 2 17 10 5 18Z"/></svg></span>
         <span><span id="transport-label">Play</span><small class="play-hint" id="play-hint">Watch Luna return</small></span>
@@ -792,24 +531,18 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <ol class="checkpoints" id="checkpoints" aria-label="Luna replay milestones"></ol>
     </section>
     <p class="sr-only" id="announcement" aria-live="polite"></p>
-  </main>
-  <main id="live-main" class="live-main" data-motion="off" hidden>
-    <header class="live-header">
-      <div>
-        <h2>Live chat wall</h2>
-        <p id="live-receipt" class="live-receipt"></p>
-      </div>
-      <p class="live-connection" id="live-connection" role="status" data-state="connecting">Connecting</p>
-    </header>
-    <p class="live-notice" id="live-notice" hidden></p>
     <div class="live-filters">
       <label>Project <select id="live-project"><option value="all">All projects</option></select></label>
       <p id="live-list-count" class="live-list-count"></p>
+      <div class="group" id="demo-controls" role="group" aria-label="Chat view">
+        <button type="button" id="focused" aria-pressed="true">Focused <span aria-hidden="true">·</span> 3</button>
+        <button type="button" id="busy" aria-pressed="false">Busy <span aria-hidden="true">·</span> 12</button>
+      </div>
       <button type="button" class="motion" id="live-follow" hidden>Follow latest</button>
       <button type="button" class="motion live-inspect-toggle" id="live-inspect-toggle" aria-pressed="false" aria-controls="live-inspect">Inspect</button>
     </div>
     <p class="live-notice" id="live-selection-notice" role="status" hidden></p>
-    <section class="live-sky-wall" id="live-sky-wall" aria-label="Live chat constellations">
+    <section class="live-sky-wall" id="live-sky-wall" aria-label="Chat constellations">
       <article class="live-sky-focus" aria-labelledby="live-focus-title">
         <header class="live-detail-header">
           <p class="live-project-name" id="live-focus-project"></p>
@@ -850,506 +583,172 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   </main>
 </div>
 <script>
-'use strict';
-
-const duration = 24000;
-const lunaFinished = 11300;
-const lunaReturns = 14000;
-const secondLunaStarts = 17200;
-const checkpoints = [
-  [lunaFinished, 'Luna-01 finishes'],
-  [lunaReturns, 'Luna-01 returns'],
-  [secondLunaStarts, 'Luna-02 spawns'],
-];
-const models = {
-  Astra: 'violet',
-  Sol: 'gold',
-  Terra: 'teal',
-  Luna: 'rose',
-};
-const statusGlyphs = { Pending: '○', Running: '•', Complete: '✓' };
-
-function assignment(label, start = 0, finish = Infinity) {
-  return { label, start, finish };
-}
-
-function agent(id, model, effort, parent, ...assignments) {
-  return { id, model, effort, parent, assignments };
-}
-
-const chats = [
-  {
-    name: 'Release review',
-    tone: 'teal',
-    agents: [
-      agent('astra-01', 'Astra', 'Medium', null, assignment('Coordinate review', 0, duration)),
-      agent('sol-01', 'Sol', 'Medium', 'astra-01', assignment('Check form recovery', 2000, 9000)),
-      agent('terra-01', 'Terra', 'Low', 'astra-01', assignment('Verify layout', 4300, 11800)),
-      agent('luna-01', 'Luna', 'Low', 'sol-01',
-        assignment('Test draft restore', 6400, lunaFinished),
-        assignment('Check restore log', lunaReturns, 20700)),
-      agent('luna-02', 'Luna', 'Low', 'sol-01', assignment('Check export', secondLunaStarts, 21700)),
-    ],
-  },
-  {
-    name: 'Backup check',
-    tone: 'gold',
-    agents: [agent('sol-02', 'Sol', 'Low', null, assignment('Verify backup', 0, 9800))],
-  },
-  {
-    name: 'Catalog review',
-    tone: 'violet',
-    agents: [
-      agent('astra-02', 'Astra', 'Medium', null, assignment('Review catalog')),
-      agent('sol-03', 'Sol', 'Low', 'astra-02', assignment('Check item names')),
-      agent('terra-02', 'Terra', 'Low', 'sol-03', assignment('Compare samples', 0, 0)),
-    ],
-  },
-  {
-    name: 'Landing page',
-    tone: 'rose',
-    agents: [
-      agent('terra-03', 'Terra', 'Medium', null, assignment('Draft page')),
-      agent('luna-03', 'Luna', 'Low', 'terra-03', assignment('Review copy', 0, 0)),
-    ],
-  },
-  { name: 'Notes index', tone: 'teal', agents: [agent('luna-04', 'Luna', 'Low', null, assignment('Index notes', 0, 0))] },
-  {
-    name: 'Import preview',
-    tone: 'violet',
-    agents: [
-      agent('astra-03', 'Astra', 'High', null, assignment('Review import')),
-      agent('sol-04', 'Sol', 'Medium', 'astra-03', assignment('Check column mapping')),
-    ],
-  },
-  { name: 'Weekly summary', tone: 'gold', agents: [agent('sol-05', 'Sol', 'Medium', null, assignment('Draft summary'))] },
-  {
-    name: 'Icon library',
-    tone: 'teal',
-    agents: [
-      agent('terra-04', 'Terra', 'Medium', null, assignment('Evaluate icons')),
-      agent('luna-05', 'Luna', 'Low', 'terra-04', assignment('Check sizes', 0, 0)),
-      agent('sol-06', 'Sol', 'Low', 'terra-04', assignment('Compare variants')),
-    ],
-  },
-  { name: 'Help center', tone: 'rose', agents: [agent('luna-06', 'Luna', 'Low', null, assignment('Proofread help pages', 0, 0))] },
-  {
-    name: 'Search filters',
-    tone: 'violet',
-    agents: [
-      agent('astra-04', 'Astra', 'Medium', null, assignment('Coordinate filter tests')),
-      agent('sol-07', 'Sol', 'High', 'astra-04', assignment('Test combinations')),
-      agent('terra-05', 'Terra', 'Low', 'astra-04', assignment('Check mobile layout')),
-    ],
-  },
-  { name: 'Schedule notes', tone: 'gold', agents: [agent('sol-08', 'Sol', 'Low', null, assignment('Review schedule', 0, 0))] },
-  {
-    name: 'Archive tidy-up',
-    tone: 'teal',
-    agents: [
-      agent('terra-06', 'Terra', 'Low', null, assignment('Inspect archive')),
-      agent('luna-07', 'Luna', 'Low', 'terra-06', assignment('Check titles')),
-    ],
-  },
-];
-
-const positions = {
-  solo: [[50, 45, 'below']],
-  pair: [[27, 52, 'below'], [71, 52, 'below']],
-  chain: [[19, 55, 'below'], [50, 50, 'above'], [81, 46, 'below']],
-  fork: [[18, 56, 'below'], [49, 30, 'above'], [49, 75, 'right'], [78, 17, 'above'], [78, 54, 'below']],
-};
-
-const get = id => document.getElementById(id);
-const board = get('board');
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce), (update: slow)');
-const milestones = [...new Set(chats.flatMap(chat =>
-  chat.agents.flatMap(node => node.assignments.flatMap(work => [work.start, work.finish]))
-).filter(value => Number.isFinite(value)))].sort((left, right) => left - right);
-let view = 'focused';
-let chatIndex = 0;
-let busyExpansion = null;
-let motionEnabled = true;
-const selectedAgents = chats.map((chat, index) => index === 0 ? 'luna-01' : chat.agents[0].id);
-let elapsed = lunaReturns;
-let playback = 'preview';
-let tickId = null;
-let animationStart = 0;
-let lastMilestone = -1;
-let displayedSecond = -1;
-
-function assignmentFor(node) {
-  return node.assignments.findLast(work => work.start <= elapsed) ?? node.assignments[0];
-}
-
-function statusFor(work) {
-  if (elapsed < work.start) return 'Pending';
-  return elapsed >= work.finish ? 'Complete' : 'Running';
-}
-
-function formatTime(time) {
-  return '0:' + String(Math.floor(time / 1000)).padStart(2, '0');
-}
-
-function agentLabel(node) {
-  return node.model === 'Luna' ? 'Luna-' + node.id.slice(5) : node.model;
-}
-
-function textCount(count, singular, plural = singular + 's') {
-  return count + ' ' + (count === 1 ? singular : plural);
-}
-
-function starfield(seed) {
-  // The scatter is deterministic and painted once per card.
-  let state = seed;
-  const random = () => {
-    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-  const dots = [];
-  for (let index = 0; index < 220; index++) {
-    const cluster = index > 90;
-    const distance = random();
-    const x = cluster ? (distance * 470 + random() * 240 - 95) : random() * 1000;
-    const y = cluster ? (569 - (distance * 280 + random() * 100)) : random() * 550;
-    const size = random();
-    const fill = cluster ? 'var(--cloud)' : '#c0dcec';
-    const opacity = cluster ? .08 + random() * .39 : .14 + random() * .49;
-    dots.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (.29 + size * size * 1.36).toFixed(2) + '" fill="' + fill + '" fill-opacity="' + opacity.toFixed(2) + '"/>');
-  }
-  return dots.join('');
-}
-
-function edgePath(source, target, width, height) {
-  const [x1, y1] = [source[0] * width / 100, source[1] * height / 100];
-  const [x2, y2] = [target[0] * width / 100, target[1] * height / 100];
-  const mid = (x1 + x2) / 2;
-  return 'M' + x1 + ',' + y1 + ' C' + mid + ',' + y1 + ' ' + mid + ',' + y2 + ' ' + x2 + ',' + y2;
-}
-
-const graphSizes = new ResizeObserver(entries => {
-  for (const { target, contentRect: { width, height } } of entries) {
-    if (!width || !height) continue;
-    const index = Number(target.parentElement.dataset.chat);
-    const { edges, coordinates, parentIndices } = cards[index];
-    for (let nodeIndex = 1; nodeIndex < edges.length; nodeIndex++) {
-      const parent = parentIndices[nodeIndex];
-      const curve = edgePath(coordinates[parent], coordinates[nodeIndex], width, height);
-      for (const path of edges[nodeIndex].children) path.setAttribute('d', curve);
-    }
-  }
-});
-
-function makeCard(chat, index) {
-  const topology = chat.agents.length === 1 ? 'solo'
-    : chat.agents.length === 2 ? 'pair'
-    : chat.agents[2].parent === chat.agents[1].id ? 'chain' : 'fork';
-  const coordinates = positions[topology];
-  const parentIndices = chat.agents.map(node => chat.agents.findIndex(candidate => candidate.id === node.parent));
-  const card = document.createElement('article');
-  card.className = 'chat';
-  card.dataset.chat = index;
-  card.dataset.tone = chat.tone;
-  card.setAttribute('aria-labelledby', 'chat-' + index);
-  card.innerHTML =
-    '<svg class="sky" aria-hidden="true" viewBox="0 0 1000 550" preserveAspectRatio="none"><use href="#orbit"/>' + starfield(index + 481) + '</svg>' +
-    '<button class="chat-title" type="button" aria-pressed="false" id="chat-' + index + '"><span class="chat-name">' + chat.name + '</span></button>' +
-    '<div class="chat-meta"><p class="branch-counts"></p><span class="chat-status"></span>' +
-    '<button class="expand" type="button" aria-expanded="false" aria-controls="chart-' + index + '">Expand</button></div>' +
-    '<div class="chart" id="chart-' + index + '"></div>';
-  const chart = card.querySelector('.chart');
-  const edges = chat.agents.map(node => {
-    if (node.parent === null) return '';
-    return '<g class="connection" data-edge="' + node.id + '" style="--tone:var(--' + models[node.model] + ')">' +
-      '<path class="branch"/><path class="pulse" pathLength="1"/></g>';
-  }).join('');
-  chart.innerHTML = '<svg class="graph-lines" aria-hidden="true">' + edges + '</svg>';
-  chat.agents.forEach((node, nodeIndex) => {
-    const [x, y, label] = coordinates[nodeIndex];
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'node';
-    button.dataset.node = node.id;
-    button.dataset.model = node.model;
-    button.dataset.label = label;
-    button.dataset.root = node.parent === null;
-    button.dataset.solo = topology === 'solo';
-    button.style.cssText = '--x:' + x + '%;--y:' + y + '%;--label-limit:' + 2 * Math.min(x, 100 - x) + 'cqi;--tone:var(--' + models[node.model] + ')';
-    button.innerHTML = '<svg class="star" viewBox="-28 -28 56 56" aria-hidden="true">' +
-      '<circle class="halo" r="17"/><circle class="ring" r="22"/><circle class="selection-ring" r="27"/>' +
-      (node.parent === null ? '<circle class="root-pulse" r="22"/>' : '') +
-      '<use class="shine" href="#four-point-star"/><use class="nucleus" href="#four-point-star" transform="scale(.57)"/>' +
-      '</svg><span class="marker" aria-hidden="true"></span>' +
-      '<span class="node-label" aria-hidden="true"><strong></strong><small>' + agentLabel(node) + ' · ' + node.effort + '</small></span>';
-    chart.append(button);
-  });
-  board.append(card);
-  if (chart.querySelector('.connection')) graphSizes.observe(chart);
-  return {
-    card,
-    coordinates,
-    parentIndices,
-    title: card.querySelector('.chat-title'),
-    counts: card.querySelector('.branch-counts'),
-    status: card.querySelector('.chat-status'),
-    expand: card.querySelector('.expand'),
-    nodes: [...card.querySelectorAll('.node')],
-    edges: [null, ...card.querySelectorAll('[data-edge]')],
-  };
-}
-
-const cards = chats.map(makeCard);
-
-function shown(index) {
-  return view === 'busy' || index === chatIndex || index < 3 && (chatIndex < 3 || index < 2);
-}
-
-function renderDetails() {
-  const agents = chats[chatIndex].agents;
-  const node = agents.find(agent => agent.id === selectedAgents[chatIndex]);
-  const work = assignmentFor(node);
-  get('assignment').textContent = work.label;
-  get('agent-id').textContent = node.id;
-  get('model').textContent = node.model;
-  get('effort').textContent = node.effort;
-  const status = statusFor(work);
-  get('status').dataset.status = status;
-  get('status').textContent = statusGlyphs[status] + ' ' + status;
-  const parent = agents.find(agent => agent.id === node.parent);
-  get('parent').textContent = parent ? assignmentFor(parent).label + ' · ' + parent.id : 'None · Chat root';
-  const completed = node.assignments.filter(item => item.finish <= elapsed);
-  get('history').textContent = completed
-    .map(item => '✓ ' + item.label + ' · ' + formatTime(item.finish)).join('  /  ') || 'None yet';
-}
-
-function renderSelection() {
-  board.dataset.mode = view;
-  get('focused').setAttribute('aria-pressed', view === 'focused');
-  get('busy').setAttribute('aria-pressed', view === 'busy');
-  cards.forEach(({ card, title, expand, nodes }, index) => {
-    const isSelected = index === chatIndex;
-    const isExpanded = view === 'focused' ? isSelected : index === busyExpansion;
-    card.hidden = !shown(index);
-    card.style.order = view === 'focused' && isSelected ? -1 : index;
-    card.classList.toggle('is-selected', isSelected);
-    card.classList.toggle('is-expanded', isExpanded);
-    title.setAttribute('aria-pressed', isSelected);
-    expand.hidden = view !== 'busy';
-    expand.setAttribute('aria-expanded', isExpanded);
-    expand.textContent = isExpanded ? 'Collapse' : 'Expand';
-    expand.setAttribute('aria-label', expand.textContent + ' ' + chats[index].name);
-    nodes.forEach(button =>
-      button.setAttribute('aria-pressed', isSelected && selectedAgents[index] === button.dataset.node)
-    );
-  });
-  renderDetails();
-}
-
-function updateBoard(announce = false) {
-  let activeChats = 0;
-  cards.forEach(({ counts, status: summary, nodes, edges, title }, index) => {
-    const chat = chats[index];
-    const rootId = chat.agents[0].id;
-    let running = 0;
-    let direct = 0;
-    let grandchildren = 0;
-    chat.agents.forEach((node, nodeIndex) => {
-      const button = nodes[nodeIndex];
-      const edge = edges[nodeIndex];
-      const work = assignmentFor(node);
-      const status = statusFor(work);
-      const visible = status !== 'Pending';
-      if (status === 'Running') running++;
-      if (visible && node.parent === rootId) direct++;
-      if (visible && node.parent !== null && node.parent !== rootId) grandchildren++;
-      if (!visible && document.activeElement === button) title.focus({ preventScroll: true });
-      button.hidden = !visible;
-      button.dataset.status = status;
-      button.querySelector('.node-label strong').textContent = work.label;
-      button.title = work.label + ', ' + agentLabel(node) + ' ' + node.effort + ', ' + status;
-      button.setAttribute('aria-label', button.title);
-      button.querySelector('.marker').textContent = statusGlyphs[status] || '';
-      if (edge) {
-        edge.toggleAttribute('hidden', !visible);
-        edge.dataset.status = status;
-      }
-    });
-    counts.textContent = chat.agents.length === 1 ? 'Solo'
-      : textCount(direct, 'direct agent') + '  ·  ' + textCount(grandchildren, 'grandchild', 'grandchildren');
-    summary.textContent = running ? '• ' + running + ' running' : '✓ Done';
-    summary.dataset.running = running > 0;
-    if (running && shown(index)) activeChats++;
-  });
-  get('active-count').textContent = textCount(activeChats, 'active chat');
-  const checkpoint = checkpoints.findLastIndex(([time]) => time <= elapsed);
-  [...get('checkpoints').children].forEach((item, index) => {
-    if (checkpoint === index) item.setAttribute('aria-current', 'step');
-    else item.removeAttribute('aria-current');
-  });
-  if (announce) {
-    const event = checkpoints[checkpoint];
-    const message = event ? event[1] + '. ' : '';
-    get('announcement').textContent = message + get('active-count').textContent + '. ' +
-      chats[chatIndex].name + ', ' + cards[chatIndex].counts.textContent + ', ' + cards[chatIndex].status.textContent + '.';
-  }
-  renderSelection();
-}
-
-function select(index, id = selectedAgents[index]) {
-  if (index !== chatIndex) busyExpansion = null;
-  chatIndex = index;
-  selectedAgents[index] = id;
-  updateBoard();
-}
-
-function setView(next) {
-  if (view !== next) busyExpansion = null;
-  view = next;
-  updateBoard();
-}
-
-function renderTime() {
-  const seconds = Math.floor(elapsed / 1000);
-  const track = get('track');
-  if (seconds === displayedSecond) return;
-  displayedSecond = seconds;
-  track.style.setProperty('--progress', (seconds * 100000 / duration).toFixed(2) + '%');
-  get('elapsed').textContent = formatTime(elapsed);
-  track.setAttribute('aria-valuenow', seconds);
-}
-
-function renderTransport() {
-  const labels = {
-    preview: ['Play', 'Preview'],
-    playing: ['Pause', 'Replaying'],
-    paused: ['Resume', 'Paused'],
-    complete: ['Replay', 'Replay complete'],
-  };
-  const [label, mode] = labels[playback];
-  get('transport-label').textContent = label;
-  get('mode').textContent = mode;
-  get('play-hint').hidden = playback !== 'preview';
-  get('transport-icon').setAttribute('d', playback === 'playing'
-    ? 'M4 3h4v14H4z M12 3h4v14h-4z' : 'M5 2 17 10 5 18Z');
-}
-
-function renderMotion() {
-  const allowed = motionEnabled && !reducedMotion.matches;
-  const button = get('motion');
-  button.setAttribute('aria-pressed', allowed);
-  button.textContent = allowed ? 'Motion on' : 'Motion off';
-  button.disabled = reducedMotion.matches;
-  button.title = reducedMotion.matches ? 'Motion is off because your system requests reduced motion' : '';
-  board.dataset.motion = allowed && playback === 'playing' && !document.hidden ? 'active' : 'off';
-}
-
-function cancelTick() {
-  clearTimeout(tickId);
-  tickId = null;
-}
-
-function syncReplay() {
-  elapsed = Math.min(duration, performance.now() - animationStart);
-  renderTime();
-  const milestone = milestones.findLastIndex(value => value <= elapsed);
-  if (milestone !== lastMilestone) {
-    lastMilestone = milestone;
-    updateBoard(true);
-  }
-}
-
-function step() {
-  tickId = null;
-  syncReplay();
-  if (elapsed >= duration) {
-    playback = 'complete';
-    renderTransport();
-    renderMotion();
-    return;
-  }
-  // Wake for the next displayed second or chat event. CSS handles only visible pulses.
-  const nextSecond = (Math.floor(elapsed / 1000) + 1) * 1000;
-  const nextMilestone = milestones[lastMilestone + 1] ?? duration;
-  tickId = setTimeout(step, Math.max(1, Math.ceil(Math.min(nextSecond, nextMilestone) - elapsed)));
-}
-
-function play(restart) {
-  cancelTick();
-  if (restart) {
-    elapsed = 0;
-    lastMilestone = -1;
-  }
-  playback = 'playing';
-  animationStart = performance.now() - elapsed;
-  renderTransport();
-  renderMotion();
-  step();
-}
-
-function pause() {
-  cancelTick();
-  syncReplay();
-  playback = elapsed >= duration ? 'complete' : 'paused';
-  renderTransport();
-  renderMotion();
-}
-
-board.addEventListener('click', event => {
-  const card = event.target.closest('[data-chat]');
-  if (!card) return;
-  const node = event.target.closest('[data-node]');
-  const index = Number(card.dataset.chat);
-  if (event.target.closest('.expand')) {
-    const wasExpanded = busyExpansion === index;
-    chatIndex = index;
-    busyExpansion = wasExpanded ? null : index;
-    updateBoard();
-    return;
-  }
-  select(index, node ? node.dataset.node : selectedAgents[index]);
-});
-get('focused').addEventListener('click', () => setView('focused'));
-get('busy').addEventListener('click', () => setView('busy'));
-get('restart').addEventListener('click', () => play(true));
-get('motion').addEventListener('click', () => {
-  motionEnabled = !motionEnabled;
-  renderMotion();
-});
-get('transport').addEventListener('click', () => {
-  if (playback === 'playing') pause();
-  else play(playback !== 'paused');
-});
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && playback === 'playing') pause();
-});
-reducedMotion.addEventListener('change', renderMotion);
-
-get('track').setAttribute('aria-valuemax', duration / 1000);
-get('duration').textContent = formatTime(duration);
-for (const [time, label] of checkpoints) {
-  const tick = document.createElement('span');
-  tick.className = 'tick';
-  tick.style.cssText = 'left:' + time * 100 / duration + '%;--tick:var(--rose)';
-  get('track').append(tick);
-  const item = document.createElement('li');
-  const stamp = document.createElement('time');
-  stamp.dateTime = 'PT' + time / 1000 + 'S';
-  stamp.textContent = formatTime(time);
-  item.append(stamp, label);
-  get('checkpoints').append(item);
-}
-
-updateBoard();
-renderTime();
-renderTransport();
-renderMotion();
-</script>
-<script>
 (() => {
   'use strict';
 
-  const localHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
-  if (location.protocol !== 'http:' || !localHosts.has(location.hostname)) return;
+  const duration = 24000;
+  const lunaFinished = 11300;
+  const lunaReturns = 14000;
+  const secondLunaStarts = 17200;
+  const checkpoints = [
+    [lunaFinished, 'Luna-01 finishes'],
+    [lunaReturns, 'Luna-01 returns'],
+    [secondLunaStarts, 'Luna-02 spawns'],
+  ];
+  const models = {
+    Astra: 'violet',
+    Sol: 'gold',
+    Terra: 'teal',
+    Luna: 'rose',
+  };
+
+  function assignment(label, start = 0, finish = Infinity) {
+    return { label, start, finish };
+  }
+
+  function agent(id, model, effort, parent, ...assignments) {
+    return { id, model, effort, parent, assignments };
+  }
+
+  const demoChats = [
+    {
+      name: 'Release review',
+      project: 'Studio',
+      agents: [
+        agent('astra-01', 'Astra', 'Medium', null, assignment('Coordinate review', 0, duration)),
+        agent('sol-01', 'Sol', 'Medium', 'astra-01', assignment('Check form recovery', 2000, 9000)),
+        agent('terra-01', 'Terra', 'Low', 'astra-01', assignment('Verify layout', 4300, 11800)),
+        agent('luna-01', 'Luna', 'Low', 'sol-01',
+          assignment('Test draft restore', 6400, lunaFinished),
+          assignment('Check restore log', lunaReturns, 20700)),
+        agent('luna-02', 'Luna', 'Low', 'sol-01', assignment('Check export', secondLunaStarts, 21700)),
+      ],
+    },
+    {
+      name: 'Backup check',
+      project: 'Operations',
+      agents: [agent('sol-02', 'Sol', 'Low', null, assignment('Verify backup', 0, 9800))],
+    },
+    {
+      name: 'Catalog review',
+      project: 'Workbench',
+      agents: [
+        agent('astra-02', 'Astra', 'Medium', null, assignment('Review catalog')),
+        agent('sol-03', 'Sol', 'Low', 'astra-02', assignment('Check item names')),
+        agent('terra-02', 'Terra', 'Low', 'sol-03', assignment('Compare samples', 0, 0)),
+      ],
+    },
+    {
+      name: 'Landing page',
+      project: 'Studio',
+      agents: [
+        agent('terra-03', 'Terra', 'Medium', null, assignment('Draft page')),
+        agent('luna-03', 'Luna', 'Low', 'terra-03', assignment('Review copy', 0, 0)),
+      ],
+    },
+    { name: 'Notes index', project: 'Studio', agents: [agent('luna-04', 'Luna', 'Low', null, assignment('Index notes', 0, 0))] },
+    {
+      name: 'Import preview',
+      project: 'Workbench',
+      agents: [
+        agent('astra-03', 'Astra', 'High', null, assignment('Review import')),
+        agent('sol-04', 'Sol', 'Medium', 'astra-03', assignment('Check column mapping')),
+      ],
+    },
+    { name: 'Weekly summary', project: 'Operations', agents: [agent('sol-05', 'Sol', 'Medium', null, assignment('Draft summary'))] },
+    {
+      name: 'Icon library',
+      project: 'Studio',
+      agents: [
+        agent('terra-04', 'Terra', 'Medium', null, assignment('Evaluate icons')),
+        agent('luna-05', 'Luna', 'Low', 'terra-04', assignment('Check sizes', 0, 0)),
+        agent('sol-06', 'Sol', 'Low', 'terra-04', assignment('Compare variants')),
+      ],
+    },
+    { name: 'Help center', project: 'Studio', agents: [agent('luna-06', 'Luna', 'Low', null, assignment('Proofread help pages', 0, 0))] },
+    {
+      name: 'Search filters',
+      project: 'Workbench',
+      agents: [
+        agent('astra-04', 'Astra', 'Medium', null, assignment('Coordinate filter tests')),
+        agent('sol-07', 'Sol', 'High', 'astra-04', assignment('Test combinations')),
+        agent('terra-05', 'Terra', 'Low', 'astra-04', assignment('Check mobile layout')),
+      ],
+    },
+    { name: 'Schedule notes', project: 'Operations', agents: [agent('sol-08', 'Sol', 'Low', null, assignment('Review schedule', 0, 0))] },
+    {
+      name: 'Archive tidy-up',
+      project: 'Studio',
+      agents: [
+        agent('terra-06', 'Terra', 'Low', null, assignment('Inspect archive')),
+        agent('luna-07', 'Luna', 'Low', 'terra-06', assignment('Check titles')),
+      ],
+    },
+  ];
+
+  const demoMessages = [
+    { at: 3100, from: 'sol-01', to: 'astra-01' },
+    { at: 5400, from: 'sol-01', to: 'terra-01' },
+    { at: 7700, from: 'luna-01', to: 'sol-01' },
+    { at: 15300, from: 'luna-01', to: 'sol-01' },
+    { at: 18600, from: 'luna-02', to: 'luna-01' },
+  ];
+  const demoMilestones = [...new Set([
+    ...demoMessages.map(message => message.at),
+    ...demoChats.flatMap(chat => chat.agents.flatMap(node =>
+      node.assignments.flatMap(work => [work.start, work.finish]))),
+  ].filter(Number.isFinite))].sort((a, b) => a - b);
+  const demoEpoch = Date.UTC(2024, 0, 1);
+  const demoChatId = index => 'demo-chat-' + String(index + 1).padStart(2, '0');
+  const demoTimestamp = time => new Date(demoEpoch + time).toISOString();
+  const get = id => document.getElementById(id);
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce), (update: slow)');
+  const canUseLive = location.protocol === 'http:' &&
+    new Set(['127.0.0.1', 'localhost', '[::1]']).has(location.hostname) &&
+    document.body.hasAttribute('data-live-server');
+  let demoView = 'focused';
+  let elapsed = lunaReturns;
+  let playback = 'preview';
+  let replayTimer;
+  let animationStart;
+  let lastMilestone = -1;
+  let displayedSecond = -1;
+
+  function formatTime(time) {
+    return '0:' + String(Math.floor(time / 1000)).padStart(2, '0');
+  }
+
+  function textCount(count, singular, plural = singular + 's') {
+    return count + ' ' + (count === 1 ? singular : plural);
+  }
+
+  function starfield(seed) {
+    // The same deterministic backdrop is reused in both sources.
+    let state = seed;
+    const random = () => {
+      state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+      return state / 4294967296;
+    };
+    const dots = [];
+    for (let index = 0; index < 220; index++) {
+      const cluster = index > 90;
+      const distance = random();
+      const x = cluster ? (distance * 470 + random() * 240 - 95) : random() * 1000;
+      const y = cluster ? (569 - (distance * 280 + random() * 100)) : random() * 550;
+      const size = random();
+      const fill = cluster ? '#1dafb0' : '#c0dcec';
+      const opacity = cluster ? .08 + random() * .39 : .14 + random() * .49;
+      dots.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (.29 + size * size * 1.36).toFixed(2) + '" fill="' + fill + '" fill-opacity="' + opacity.toFixed(2) + '"/>');
+    }
+    return dots.join('');
+  }
+
+  function edgePath(source, target, width, height) {
+    const [x1, y1] = [source[0] * width / 100, source[1] * height / 100];
+    const [x2, y2] = [target[0] * width / 100, target[1] * height / 100];
+    const mid = (x1 + x2) / 2;
+    return 'M' + x1 + ',' + y1 + ' C' + mid + ',' + y1 + ' ' + mid + ',' + y2 + ' ' + x2 + ',' + y2;
+  }
 
   const wall = get('live-main');
   const list = get('live-chat-list');
@@ -1384,7 +783,7 @@ renderMotion();
   const skyWall = get('live-sky-wall');
   const diagram = get('live-space-viewport');
   const compactLayout = matchMedia('(max-width: 760px)');
-  const folds = new Map();
+  let folds = new Map();
   const seenMessages = new Map();
   let messageSession;
   const visibleMotion = new IntersectionObserver(entries => {
@@ -1392,10 +791,10 @@ renderMotion();
   });
 
   let live = false;
-  let liveMotion = true;
+  const motionEnabled = { live: true, demo: true };
   let lastObservation = null;
   let lastData = '';
-  let liveChats = [];
+  let wallChats = [];
   let selectedChat;
   let manualChat;
   let nodeId = null;
@@ -1410,6 +809,8 @@ renderMotion();
   let activeRequest;
   let inspecting = false;
   let messageGraph;
+  let livePreferences;
+  let demoPreferences;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -1466,7 +867,7 @@ renderMotion();
   }
 
   function stableChatOrder(chats) {
-    const previous = new Map(liveChats.map((chat, index) => [chat.id, { group: chat.group, index }]));
+    const previous = new Map(wallChats.map((chat, index) => [chat.id, { group: chat.group, index }]));
     function position(chat) {
       const entry = previous.get(chat.id);
       return entry?.group === chat.group ? entry.index : Infinity;
@@ -1545,7 +946,7 @@ renderMotion();
 
   function updateProjectOptions() {
     const previous = projectSelect.value;
-    const projects = new Map(liveChats.map(chat => [projectKey(chat.project), projectName(chat.project)]));
+    const projects = new Map(wallChats.map(chat => [projectKey(chat.project), projectName(chat.project)]));
     if (previous !== 'all' && !projects.has(previous)) {
       projects.set(previous, projectSelect.selectedOptions[0].textContent);
     }
@@ -1598,11 +999,17 @@ renderMotion();
       ['Model', node.model || 'Unknown'],
       ['Effort', node.effort || 'Unknown'],
       ['Status', statusLabel(node.status)],
-      ['Started', showTime(node.startedAt)],
-      ['Completed', showTime(node.completedAt, 'No completion observed')],
+      ['Started', live ? showTime(node.startedAt) : formatTime(node.work.start)],
+      ['Completed', live ? showTime(node.completedAt, 'No completion observed')
+        : node.completedAt ? formatTime(node.work.finish) : 'In progress'],
       ['Turn ID', node.turnId || 'Unknown'],
       ['Delegation', relationshipSummary(...agentCounts(chat, node))],
     ];
+    if (!live) {
+      fields.unshift(['Assignment', node.work.label]);
+      fields.push(['Completed assignments', node.history.map(work =>
+        work.label + ' · ' + formatTime(work.finish)).join(' / ') || 'None yet']);
+    }
     for (const [name, value] of fields) {
       const field = element('div');
       const detail = element('dd');
@@ -1863,6 +1270,7 @@ renderMotion();
       statusLabel(node.status),
       element('span', '', [node.model, node.effort].filter(Boolean).join(' · ') || 'Model unknown'),
     );
+    if (!live) selection.append(element('span', '', node.work.label));
   }
 
   function locationStyle(item, control) {
@@ -2023,11 +1431,12 @@ renderMotion();
   }
 
   function emptyChatMessage() {
+    if (!live) return 'No example chats in this project.';
     if (!lastObservation) return 'Waiting for the local collector.';
     return projectSelect.value === 'all' ? 'No chats observed.' : 'No chats observed in this project.';
   }
 
-  function renderSky(selection, unavailable, visible) {
+  function renderSky(selection, unavailable, remaining) {
     if (inspecting) return;
     const side = get('live-side-skies');
     const others = get('live-other-skies');
@@ -2052,7 +1461,6 @@ renderMotion();
     } else {
       renderDiagram(selection);
     }
-    const remaining = visible.filter(chat => chat.id !== selection?.id);
     const sideCount = remaining.length > 2 ? 4 : 2;
     side.replaceChildren(...remaining.slice(0, sideCount).map(previewChat));
     others.replaceChildren(...remaining.slice(sideCount).map(previewChat));
@@ -2127,12 +1535,12 @@ renderMotion();
   function renderChats() {
     const focusedChatId = document.activeElement?.dataset.liveChatId;
     const project = projectSelect.value;
-    const filtered = liveChats.filter(chat => inProject(chat, project));
+    const filtered = wallChats.filter(chat => inProject(chat, project));
     const numPages = Math.max(1, Math.ceil(filtered.length / pageSize));
     page = Math.max(0, Math.min(page, numPages - 1));
     const pinned = filtered.find(chat => chat.id === manualChat?.id);
     const unavailable = !pinned && manualChat && inProject(manualChat, project) &&
-      !liveChats.some(chat => chat.id === manualChat.id) ? manualChat : undefined;
+      !wallChats.some(chat => chat.id === manualChat.id) ? manualChat : undefined;
     if (pinned) rememberChat(pinned, manualChat.nodeId);
     const candidates = browsingPages ? filtered.slice(page * pageSize, (page + 1) * pageSize) : filtered;
     const selection = pinned ?? (unavailable ? undefined : [...candidates].sort(compareFocus)[0]);
@@ -2168,22 +1576,29 @@ renderMotion();
     }
     list.scrollTop = scroll;
     get('live-list-count').textContent = textCount(filtered.length, 'chat');
+    const companions = visible.filter(chat => chat.id !== selection?.id);
+    const remaining = !live && demoView === 'focused' ? companions.slice(0, 2) : companions;
+    if (!live) {
+      const running = [selection, ...remaining].filter(chat => chat?.status === 'running').length;
+      get('active-count').textContent = textCount(running, 'active chat');
+    }
     get('live-pagination').hidden = numPages === 1;
     get('live-page').textContent = (page + 1) + ' / ' + numPages;
     get('live-prev').disabled = page === 0;
     get('live-next').disabled = page + 1 >= numPages;
     renderDetails(selection, unavailable);
-    renderSky(selection, unavailable, visible);
+    renderSky(selection, unavailable, remaining);
   }
 
-  function renderLiveMotion() {
-    const allowed = liveMotion && !reducedMotion.matches;
+  function renderWallMotion() {
+    const allowed = motionEnabled[live ? 'live' : 'demo'] && !reducedMotion.matches;
     const button = get('live-motion');
     button.setAttribute('aria-pressed', allowed);
     button.textContent = allowed ? 'Motion on' : 'Motion off';
     button.disabled = reducedMotion.matches;
     button.title = reducedMotion.matches ? 'Motion is off because your system requests reduced motion' : '';
-    wall.dataset.motion = allowed && live && !document.hidden && state === 'connected' ? 'active' : 'off';
+    const playing = live ? state === 'connected' : playback === 'playing';
+    wall.dataset.motion = allowed && playing && !document.hidden ? 'active' : 'off';
     if (wall.dataset.motion === 'off') messageGraph?.layer.replaceChildren();
   }
 
@@ -2196,7 +1611,7 @@ renderMotion();
     connection.dataset.state = next;
     get('live-notice').textContent = message;
     get('live-notice').hidden = !message;
-    renderLiveMotion();
+    renderWallMotion();
   }
 
   function canPoll() {
@@ -2206,6 +1621,25 @@ renderMotion();
   function schedulePoll(delay) {
     clearTimeout(pollTimer);
     if (canPoll()) pollTimer = setTimeout(poll, delay);
+  }
+
+  function updateChatSnapshot(chats, observed) {
+    const fingerprint = JSON.stringify(chats);
+    if (fingerprint === lastData) return;
+    lastData = fingerprint;
+    const indexed = new Map();
+    for (const chat of chats) {
+      if (chat && typeof chat.id === 'string' && Array.isArray(chat.nodes) && !indexed.has(chat.id)) {
+        indexed.set(chat.id, indexChat(chat, observed));
+      }
+    }
+    wallChats = stableChatOrder([...indexed.values()]);
+    if (live && livePreferences) {
+      restoreViewPreferences(livePreferences);
+      livePreferences = undefined;
+    }
+    updateProjectOptions();
+    renderChats();
   }
 
   function receiveSnapshot(data) {
@@ -2220,19 +1654,7 @@ renderMotion();
     get('live-receipt').textContent = 'Observed ' + showTime(observed);
     get('live-scope').textContent = data.scope;
     get('live-scope').hidden = !data.scope;
-    const fingerprint = JSON.stringify(data.chats);
-    if (fingerprint !== lastData) {
-      lastData = fingerprint;
-      const indexed = new Map();
-      for (const chat of data.chats) {
-        if (chat && typeof chat.id === 'string' && Array.isArray(chat.nodes) && !indexed.has(chat.id)) {
-          indexed.set(chat.id, indexChat(chat, observed));
-        }
-      }
-      liveChats = stableChatOrder([...indexed.values()]);
-      updateProjectOptions();
-      renderChats();
-    }
+    updateChatSnapshot(data.chats, observed);
     clearTimeout(staleTimer);
     const remaining = observed + staleAfter - Date.now();
     if (remaining <= 0) {
@@ -2300,40 +1722,205 @@ renderMotion();
     schedulePoll(0);
   }
 
+  function renderDemo() {
+    const chats = demoChats.map(({ name, project, agents }, index) => {
+      const nodes = agents.flatMap(node => {
+        const work = node.assignments.findLast(item => item.start <= elapsed);
+        if (!work) return [];
+        const completed = work.finish <= elapsed;
+        return [{
+          id: node.id, parentId: node.parent, label: node.model + '-' + node.id.split('-').at(-1),
+          model: node.model, effort: node.effort, status: completed ? 'completed' : 'running',
+          startedAt: demoTimestamp(work.start), completedAt: completed ? demoTimestamp(work.finish) : null,
+          turnId: node.id + '-turn-' + (node.assignments.indexOf(work) + 1),
+          work, history: node.assignments.filter(item => item.finish <= elapsed),
+        }];
+      });
+      return {
+        id: demoChatId(index), title: name, project, nodes,
+        status: nodes.some(node => node.status === 'running') ? 'running' : 'completed',
+      };
+    });
+    updateChatSnapshot(chats, demoEpoch + elapsed);
+    const checkpoint = checkpoints.findLastIndex(([time]) => time <= elapsed);
+    [...get('checkpoints').children].forEach((item, index) => {
+      if (index === checkpoint) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+  }
+
+  function renderTime() {
+    const seconds = Math.floor(elapsed / 1000);
+    if (seconds === displayedSecond) return;
+    displayedSecond = seconds;
+    const track = get('track');
+    track.style.setProperty('--progress', (seconds * 100000 / duration).toFixed(2) + '%');
+    track.setAttribute('aria-valuenow', seconds);
+    get('elapsed').textContent = formatTime(elapsed);
+  }
+
+  function renderTransport() {
+    const labels = {
+      preview: ['Play', 'Preview'], playing: ['Pause', 'Replaying'],
+      paused: ['Resume', 'Paused'], complete: ['Replay', 'Replay complete'],
+    };
+    const [label, mode] = labels[playback];
+    get('transport-label').textContent = label;
+    get('mode').textContent = mode;
+    get('play-hint').hidden = playback !== 'preview';
+    get('transport-icon').setAttribute('d', playback === 'playing'
+      ? 'M4 3h4v14H4z M12 3h4v14h-4z' : 'M5 2 17 10 5 18Z');
+    renderWallMotion();
+  }
+
+  function syncReplay() {
+    const previous = elapsed;
+    elapsed = Math.min(duration, performance.now() - animationStart);
+    renderTime();
+    const milestone = demoMilestones.findLastIndex(value => value <= elapsed);
+    if (milestone === lastMilestone) return;
+    lastMilestone = milestone;
+    renderDemo();
+    const crossed = at => previous < at && at <= elapsed;
+    const checkpoint = checkpoints.findLast(([at]) => crossed(at));
+    if (checkpoint) get('announcement').textContent = checkpoint[1] + '.';
+    showMessages(demoMessages.filter(({ at }) => crossed(at)));
+  }
+
+  function stepReplay() {
+    syncReplay();
+    if (elapsed >= duration) {
+      playback = 'complete';
+      renderTransport();
+      return;
+    }
+    const nextSecond = (Math.floor(elapsed / 1000) + 1) * 1000;
+    const nextMilestone = demoMilestones[lastMilestone + 1] ?? duration;
+    replayTimer = setTimeout(stepReplay, Math.max(1, Math.ceil(Math.min(nextSecond, nextMilestone) - elapsed)));
+  }
+
+  function playReplay(restart) {
+    if (live) return;
+    clearTimeout(replayTimer);
+    if (restart) {
+      elapsed = 0;
+      lastMilestone = -1;
+      get('announcement').textContent = '';
+      messageGraph?.layer.replaceChildren();
+    }
+    playback = 'playing';
+    animationStart = performance.now() - elapsed;
+    renderTransport();
+    stepReplay();
+  }
+
+  function pauseReplay() {
+    clearTimeout(replayTimer);
+    syncReplay();
+    playback = elapsed >= duration ? 'complete' : 'paused';
+    renderTransport();
+  }
+
+  function setDemoView(next) {
+    demoView = next;
+    get('focused').setAttribute('aria-pressed', next === 'focused');
+    get('busy').setAttribute('aria-pressed', next === 'busy');
+    renderChats();
+  }
+
+  function setInspecting(next) {
+    inspecting = next;
+    get('live-inspect-toggle').setAttribute('aria-pressed', next);
+    get('live-inspect').hidden = !next;
+    skyWall.hidden = next;
+    if (next) messageGraph?.layer.replaceChildren();
+  }
+
+  function captureViewPreferences() {
+    return {
+      project: projectSelect.value,
+      projectLabel: projectSelect.selectedOptions[0].textContent,
+      manualChat, page, browsingPages, inspecting, folds,
+    };
+  }
+
+  function restoreViewPreferences(preferences) {
+    const { project, projectLabel } = preferences;
+    if (project !== 'all') projectSelect.add(new Option(projectLabel, project));
+    projectSelect.value = project;
+    manualChat = preferences.manualChat;
+    page = preferences.page;
+    browsingPages = preferences.browsingPages;
+    folds = preferences.folds;
+    setInspecting(preferences.inspecting);
+  }
+
   function switchView(showLive) {
+    if (live) {
+      // An unavailable collector must not overwrite the saved Live view.
+      if (lastObservation) livePreferences = captureViewPreferences();
+      stopPolling();
+    } else {
+      if (playback === 'playing') pauseReplay();
+      if (wallChats.length) demoPreferences = captureViewPreferences();
+    }
     live = showLive;
+    // Each source restores preferences only when it has an observation to render.
+    lastData = '';
+    lastObservation = null;
+    wallChats = [];
+    manualChat = undefined;
+    page = 0;
+    browsingPages = false;
+    renderedPage = -1;
+    folds = new Map();
+    seenMessages.clear();
+    messageSession = undefined;
+    diagram.dataset.chatId = '';
+    branches.dataset.chatId = '';
+    projectSelect.replaceChildren(new Option('All projects', 'all'));
+    setInspecting(false);
     get('live-view').setAttribute('aria-pressed', live);
     get('demo-view').setAttribute('aria-pressed', !live);
-    get('demo-main').hidden = live;
+    get('wall-title').textContent = live ? 'Live chat wall' : 'Demo chat wall';
+    get('live-receipt').textContent = live ? '' : 'Synthetic chats and messages';
+    get('live-scope').textContent = '';
+    get('live-scope').hidden = true;
+    get('demo-timeline').hidden = live;
     get('demo-controls').hidden = live;
     get('active-count').hidden = live;
-    get('demo-badge').hidden = live;
-    get('live-motion').hidden = !live;
-    wall.hidden = !live;
+    get('restart').hidden = live;
+    renderChats();
     if (live) {
-      if (playback === 'playing') pause();
-      resumePolling();
+      get('announcement').textContent = '';
+      if (document.hidden) setState('paused');
+      else resumePolling();
     } else {
-      stopPolling();
+      connection.textContent = 'Offline demo';
+      connection.dataset.state = 'demo';
+      get('live-notice').textContent = '';
+      get('live-notice').hidden = true;
+      if (demoPreferences) restoreViewPreferences(demoPreferences);
+      else manualChat = { id: demoChatId(0), nodeId: 'luna-01' };
+      renderDemo();
+      renderTime();
+      renderTransport();
     }
   }
 
-  get('view-switch').hidden = false;
-  get('live-view').addEventListener('click', () => { if (!live) switchView(true); });
+  get('view-switch').hidden = !canUseLive;
+  get('live-view').addEventListener('click', () => { if (canUseLive && !live) switchView(true); });
   get('demo-view').addEventListener('click', () => { if (live) switchView(false); });
   get('live-motion').addEventListener('click', () => {
-    liveMotion = !liveMotion;
-    renderLiveMotion();
+    const source = live ? 'live' : 'demo';
+    motionEnabled[source] = !motionEnabled[source];
+    renderWallMotion();
   });
   get('live-inspect-toggle').addEventListener('click', () => {
-    inspecting = !inspecting;
-    get('live-inspect-toggle').setAttribute('aria-pressed', inspecting);
-    get('live-inspect').hidden = !inspecting;
-    skyWall.hidden = inspecting;
-    if (inspecting) messageGraph?.layer.replaceChildren();
+    setInspecting(!inspecting);
     renderChats();
   });
-  reducedMotion.addEventListener('change', renderLiveMotion);
+  reducedMotion.addEventListener('change', renderWallMotion);
   get('live-follow').addEventListener('click', () => {
     manualChat = undefined;
     browsingPages = false;
@@ -2356,15 +1943,34 @@ renderMotion();
   get('live-prev').addEventListener('click', () => browsePage(-1));
   get('live-next').addEventListener('click', () => browsePage(1));
   document.addEventListener('visibilitychange', () => {
-    if (!live) return;
-    if (document.hidden) stopPolling();
-    else resumePolling();
+    if (live) {
+      if (document.hidden) stopPolling();
+      else resumePolling();
+    } else if (document.hidden && playback === 'playing') {
+      pauseReplay();
+    }
   });
+  get('focused').addEventListener('click', () => setDemoView('focused'));
+  get('busy').addEventListener('click', () => setDemoView('busy'));
+  get('restart').addEventListener('click', () => playReplay(true));
+  get('transport').addEventListener('click', () => {
+    if (playback === 'playing') pauseReplay();
+    else playReplay(playback !== 'paused');
+  });
+  for (const [time, label] of checkpoints) {
+    const tick = element('span', 'tick');
+    tick.style.cssText = 'left:' + time * 100 / duration + '%;--tick:var(--rose)';
+    get('track').append(tick);
+    const item = element('li');
+    const stamp = element('time', '', formatTime(time));
+    stamp.dateTime = 'PT' + time / 1000 + 'S';
+    item.append(stamp, label);
+    get('checkpoints').append(item);
+  }
   const sharedStars = svgElement('g', { id: 'live-starlight' });
   sharedStars.innerHTML = starfield(692);
   document.querySelector('.symbols defs').append(sharedStars);
-  renderChats();
-  switchView(true);
+  switchView(canUseLive);
 })();
 </script>
 </body>

@@ -1,27 +1,47 @@
 # Starbranch
 
-From this folder on the Windows PC running Codex, start the viewer in PowerShell.
+Starbranch shows your local Codex chats as a wall of constellations. Each star is a chat or agent. Follow a branch to see who spawned whom, watch a grandchild work while its parent waits, or catch a light traveling between two agents when they exchange a message.
 
-```powershell
-python -B starbranch.py
-```
+## Try the demo
 
-Open the address printed in that terminal, normally `http://127.0.0.1:8765/`, and select Live. Keep the terminal open while using the viewer. Press Ctrl+C there to stop it. If the port is in use, run `python -B starbranch.py --port 8766`. Opening `index.html` directly supports the offline demo.
+1. Download [`index.html`](./index.html) with GitHub’s **Download raw file** button, or download and extract the repository ZIP.
+2. Open the saved `index.html` in your browser and press **Play**. On a smaller screen, scroll down to keep the **Release review** stars in view. Use **Replay** if you miss a light.
+3. Watch **Release review**. About three seconds in, Sol sends a light back to Astra. Around five seconds, a light crosses to Sol’s sibling Terra. Later, Luna-01 finishes and takes another assignment on the same star. Luna-02 appears on a new branch.
 
-The local server reads committed Codex metadata on request. It needs Python 3 with its standard SQLite module and the current Codex state and turn-history databases with their active WAL sidecars. Unavailable or incompatible sources put the Live view offline. The server binds only to the Windows loopback address. Local programs running on the PC can request the same metadata as the viewer.
+The demo runs offline with synthetic chats. All you need is the HTML file and a modern browser.
 
-**What the wall covers.** Each snapshot starts with the latest 96 turn entries, 96 thread updates, and 12 eligible interactive chats across local projects. Codex’s user, handoff and agent-created chat classes can be roots. For legacy rows without a class, Starbranch recognizes the interactive client source. It follows recorded parent edges to show up to 12 recent unarchived root chats and 64 nodes per chat. Recent descendant paths take priority. Discovery follows at most 32 parent edges per seed. Older activity can fall outside these windows. A workspace folder name can supply the project label when Codex has no assigned project. Explicit chat names and agent nicknames appear when available. Other names use session-local aliases, which stay stable when a helper takes another turn.
+## Watch your own Codex chats
 
-**How to read activity.** A Running pulse means Codex recorded the start of the latest open turn, or execution activity for that turn, within the last 90 seconds. Opening the wall late or returning after a break uses the same source timestamps. Each new recorded activity can renew the pulse during a long turn. A quiet turn, including one waiting for a tool, becomes unconfirmed and can still be working. Disconnected, stale and paused views stop animating. Terminal badges show the recorded outcome on the next refresh. A node with no recognized turn shows Unknown. A chat takes its root status unless a visible member is running or has an unconfirmed open turn.
+Live has been tested on Windows with Python 3.13 and Codex running under the same Windows account. It uses the Python standard library. Download the repository and keep `index.html` and `starbranch.py` together.
 
-The collector checks up to 32 recently updated items for the same thread and turn using an index. It uses recorded starts and completions for reasoning, agent messages, commands, tool calls, file changes, searches and image views. User messages and notifications about another agent are excluded. Item contents stay in Codex. When the optional item timestamps or index are unavailable, a recent turn start can still produce a pulse. State and turn history are separate read-only snapshots, so a newly recorded change may appear on the following refresh.
+1. Open PowerShell in the extracted repository folder.
+2. Start the local viewer.
 
-**How to see agents talk.** In Live, a light in the sender’s model color travels toward the recipient when Codex records a delivered message. Parent and child messages follow their existing branch. Siblings get a temporary curved line. Both stars must be visible in the focused diagram, with Motion on. Opening or reconnecting the wall starts from the current snapshot so old conversations do not play back. The regular running pulse still shows turn activity.
+   ```powershell
+   python -B starbranch.py
+   ```
 
-Starbranch checks the ends of recent local Codex session files for delivery records. It sends the viewer only an event ID, the two node IDs and the delivery time. The IDs are aliases local to the running Starbranch server. Missing records, ambiguous agent paths and messages outside the recent window can leave a conversation unseen.
+3. Open the address printed in the terminal, normally [127.0.0.1:8765](http://127.0.0.1:8765/). The local viewer opens in **Live**. Select **Demo** whenever you want to replay the example.
 
-**How to follow work.** The main view follows the running chat with the newest qualifying activity on its root or any visible descendant. If nothing is running, it shows the chat with the most recent recorded activity in the current view. Selecting a chat or agent keeps that chat in focus through refreshes. If your selection drops out of the snapshot, the wall tells you and restores it when it returns. Choose **Follow latest** to resume automatic focus.
+Keep the terminal open while viewing. Press **Ctrl+C** there to stop the server. If the port is already busy, run `python -B starbranch.py --port 8766` and use the printed address.
 
-The chat list and cards group running chats first, followed by unconfirmed chats, then the rest. Within each group the initial order uses recorded activity, newest first. Chats that stay in the same group keep their relative order on refresh.
+## Read the wall
 
-The collector uses each visible member’s latest turn start, recorded outcome or qualifying execution timestamp on an open turn. Before applying the 12-chat and 64-node limits, it checks every member along the paths linking discovered chats and helpers to their roots. It gives priority to paths with the most recent running work, then fills the selected trees within the limits. Work on an undiscovered branch can fall outside the wall.
+| What you see | What it means |
+| --- | --- |
+| Violet, gold, teal or rose star | The model family is Astra, Sol, Terra or Luna, respectively. The legend stays at the top of the wall. |
+| Branch between stars | The parent spawned the child. Following another branch takes you to a grandchild. A reused agent keeps its star. |
+| Repeating pulse | Codex recorded a turn start or execution activity on that open turn within the last 90 seconds. |
+| A light traveling once | A message traveled from the star in the light’s color to the other star. Parent and child use their branch. Siblings get a temporary arc. Both endpoints need to be visible in the focused diagram with motion enabled. |
+| **In progress · unconfirmed** | The turn is still open, but recent activity could not be confirmed. The agent may be waiting for a tool or still working. |
+| **Completed**, **Interrupted** or **Failed** | Codex recorded that outcome for the latest turn. **Unknown** means the collector could not identify a turn status. |
+
+The large diagram follows the most recently active running chat, including work by a descendant. Select a chat or agent to keep that chat in focus. **Follow latest** resumes automatic selection. Use the project filter to narrow the wall or **Inspect** for agent details.
+
+## Local data and coverage
+
+Live reads committed metadata from the current account’s `~/.codex` state and turn-history SQLite databases. It also checks the ends of recent local session files for delivered-message records. The server binds to the loopback address and opens the databases read-only. Other programs on the same PC can request the viewer’s metadata, including displayed chat names and project labels. For a message light, the browser receives only an event ID, sender and recipient aliases, and the delivery time.
+
+Each snapshot covers up to 12 recent unarchived chats and 64 nodes per chat. Discovery starts from the latest 96 turn entries, 96 thread updates and 12 eligible interactive chats. It follows up to 32 parent edges per seed and prioritizes recently active branches. A busy workspace can have more chats or agents than the wall shows.
+
+Live relies on the local data format written by Codex. If the viewer shows **Disconnected**, check that Codex has run under the same account and its state and turn-history databases and active SQLite sidecar files are available. A changed or unavailable message format can leave the wall working without message lights. Opening or reconnecting the wall establishes a fresh baseline for future deliveries. The demo works independently of these files.

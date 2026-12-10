@@ -569,7 +569,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             if self.path in ("/", "/index.html"):
-                self.reply(200, INDEX.read_bytes(), "text/html")
+                # A static copy, even on localhost, should play the offline demo.
+                page = INDEX.read_bytes().replace(b"<body>", b"<body data-live-server>", 1)
+                self.reply(200, page, "text/html")
             elif self.path == "/api/live":
                 self.reply(200, self.server.snapshot.read(), "application/json")
             else:
