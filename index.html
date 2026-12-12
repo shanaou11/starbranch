@@ -963,6 +963,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     return textCount(direct, 'direct agent') + ' · ' + textCount(grandchildren, 'grandchild', 'grandchildren');
   }
 
+  function chatRelationshipSummary(chat) {
+    const inventory = chat.agentInventory;
+    if (inventory) return relationshipSummary(inventory.direct, inventory.grandchildren);
+    return relationshipSummary(...(chat.main ? agentCounts(chat, chat.main) : [0, 0]));
+  }
+
   function activityTime(value, observed) {
     const time = typeof value === 'string' && value.includes('T') ? Date.parse(value) : NaN;
     return Number.isFinite(time) && time <= observed + 2000 ? time : -Infinity;
@@ -1903,9 +1909,13 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         ? selection.branchInfo.get(root.id).runningCount - Number(root.status === 'running') : 0;
       summary.append(
         statusLabel(selection.status),
-        element('span', '', textCount(runningAgents, 'agent') + ' running · '
-          + relationshipSummary(...(root ? agentCounts(selection, root) : [0, 0]))),
+        element('span', '', textCount(runningAgents, 'agent') + ' running · ' + chatRelationshipSummary(selection)),
       );
+      const shown = selection.nodes.size - Number(Boolean(root));
+      if (selection.agentInventory?.total > shown) {
+        summary.append(element('small', '', shown + ' of '
+          + textCount(selection.agentInventory.total, 'agent') + ' in this snapshot'));
+      }
     }
     if (unavailable) {
       visibleMotion.disconnect();
@@ -1967,16 +1977,23 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 
   function renderModelBreakdown(chat) {
     const groups = new Map();
-    const agents = [...(chat?.children.get(chat.main?.id) ?? [])];
-    while (agents.length) {
-      const node = agents.pop();
-      agents.push(...(chat.children.get(node.id) ?? []));
-      const family = modelFamily(node.model);
-      const model = family || (typeof node.model === 'string' && node.model.trim()) || 'Unknown model';
-      const effort = typeof node.effort === 'string' ? node.effort.trim().toLowerCase() : '';
+    function addGroup(modelId, rawEffort, count) {
+      const family = modelFamily(modelId);
+      const model = family || (typeof modelId === 'string' && modelId.trim()) || 'Unknown model';
+      const effort = typeof rawEffort === 'string' ? rawEffort.trim().toLowerCase() : '';
       const key = JSON.stringify([model, effort]);
       if (!groups.has(key)) groups.set(key, { family, model, effort, count: 0 });
-      groups.get(key).count++;
+      groups.get(key).count += count;
+    }
+    if (chat?.agentInventory) {
+      for (const [model, effort, count] of chat.agentInventory.models) addGroup(model, effort, count);
+    } else {
+      const agents = [...(chat?.children.get(chat.main?.id) ?? [])];
+      while (agents.length) {
+        const node = agents.pop();
+        agents.push(...(chat.children.get(node.id) ?? []));
+        addGroup(node.model, node.effort, 1);
+      }
     }
     const entries = [...groups.values()].sort((a, b) => a.model.localeCompare(b.model) || a.effort.localeCompare(b.effort));
     get('live-model-breakdown').hidden = entries.length === 0;
@@ -2001,8 +2018,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     renderModelBreakdown(chat);
     branches.replaceChildren();
     if (chat) {
-      const counts = chat.main ? relationshipSummary(...agentCounts(chat, chat.main)) : relationshipSummary(0, 0);
-      get('live-detail-summary').append(statusLabel(chat.status), document.createTextNode(counts));
+      get('live-detail-summary').append(statusLabel(chat.status), document.createTextNode(chatRelationshipSummary(chat)));
       branches.append(chat.nodes.size ? renderTree(chat) : element('p', 'live-empty', 'No agents have been observed for this chat.'));
     }
     renderInspector(chat);

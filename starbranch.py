@@ -73,6 +73,25 @@ THREAD_SQL = """
     FROM threads AS t LEFT JOIN projects AS p ON p.id = t.project_id
     WHERE t.id = ?
 """
+AGENT_INVENTORY_SQL = """
+    WITH RECURSIVE family(id) AS (
+        SELECT :root
+        UNION
+        SELECT edge.child_thread_id
+        FROM family JOIN thread_spawn_edges AS edge ON edge.parent_thread_id = family.id
+    )
+    SELECT thread.model, thread.reasoning_effort, count(*) AS total,
+           sum(edge.parent_thread_id = :root) AS direct,
+           sum(edge.parent_thread_id <> :root AND parent.child_thread_id IS NOT NULL) AS grandchildren
+    FROM family
+    JOIN thread_spawn_edges AS edge ON edge.child_thread_id = family.id
+    LEFT JOIN thread_spawn_edges AS parent
+      ON parent.child_thread_id = edge.parent_thread_id AND parent.parent_thread_id = :root
+    LEFT JOIN threads AS thread ON thread.id = family.id
+    WHERE family.id <> :root
+    GROUP BY thread.model, thread.reasoning_effort
+    ORDER BY thread.model, thread.reasoning_effort
+"""
 TURN_FIELDS = "turn_id, status, started_at, completed_at"
 TURNS_SQL = """
     SELECT {fields} FROM thread_turns
@@ -695,6 +714,15 @@ def label(value, limit=80):
     if any(ch in value for ch in "\\/:<>"):
         return None
     return value.strip()
+
+
+def agent_inventory(state, root):
+    inventory = {"total": 0, "direct": 0, "grandchildren": 0, "models": []}
+    for row in state.execute(AGENT_INVENTORY_SQL, {"root": root}):
+        for count in ("total", "direct", "grandchildren"):
+            inventory[count] += row[count]
+        inventory["models"].append([label(row["model"]), label(row["reasoning_effort"]), row["total"]])
+    return inventory
 
 
 def project(row):
@@ -1333,6 +1361,7 @@ class Snapshot:
                     status = "sleeping"
                 chats.append({"id": root_node["id"], "title": root_node["label"], "project": chat_project,
                               "status": status, "nodes": nodes,
+                              "agentInventory": agent_inventory(state, root),
                               "lastRunningActivityAt": iso(running_ms / 1000, "milliseconds"),
                               "lastActivityAt": iso(latest_ms / 1000, "milliseconds")})
 
