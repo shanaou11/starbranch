@@ -2,13 +2,14 @@
 
 import argparse
 from bisect import bisect_left, bisect_right
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
@@ -44,6 +45,9 @@ CROSS_CHAT_REFRESH_MS = 30 * 1000
 CROSS_CHAT_RETAIN_LIMIT = 4096
 CROSS_CHAT_LIMIT = 128
 RECENT_TURN_LIMIT = 5
+SLEEP_SCAN_BYTES = 256 * 1024
+SLEEP_CACHE_LIMIT = CHAT_LIMIT * NODE_LIMIT
+MAX_SLEEP_MS = 43_200_000
 INDEX = Path(__file__).with_name("index.html")
 
 # This predicate matches Codex's partial index for interactive chats. SQLite
@@ -94,20 +98,21 @@ SLEEP_ACTIVITY_SQL = """
         WHERE thread_id = :thread AND turn_id = :turn
         ORDER BY updated_at_ordinal DESC LIMIT :limit
     ), activity AS (
-        SELECT coalesce(completed_at_ms, started_at_ms) AS stamp, updated_at_ordinal FROM recent
+        SELECT max(coalesce(completed_at_ms, started_at_ms)) AS stamp,
+               max(updated_at_ordinal) AS latest_ordinal FROM recent
         WHERE item_type IN ('agentMessage', 'reasoning', 'commandExecution', 'mcpToolCall',
                             'collabAgentToolCall', 'fileChange', 'webSearch', 'imageView')
           AND (started_at_ms IS NULL OR (typeof(started_at_ms) = 'integer'
                AND started_at_ms BETWEEN :turn_start AND :now))
           AND (completed_at_ms IS NULL OR (typeof(completed_at_ms) = 'integer'
                AND completed_at_ms BETWEEN coalesce(started_at_ms, :turn_start) AND :now))
-        ORDER BY stamp DESC, updated_at_ordinal DESC LIMIT 1
+          AND coalesce(completed_at_ms, started_at_ms) IS NOT NULL
     ), sleep AS (
-        SELECT rowid, started_at_ms, completed_at_ms, updated_at_ordinal FROM recent
+        SELECT rowid, started_at_ms, completed_at_ms FROM recent
         WHERE item_type = 'sleep' ORDER BY rollout_ordinal DESC LIMIT 1
     )
-    SELECT activity.stamp, activity.updated_at_ordinal, sleep.started_at_ms, sleep.completed_at_ms,
-           sleep.updated_at_ordinal,
+    SELECT activity.stamp, activity.latest_ordinal, sleep.started_at_ms, sleep.completed_at_ms,
+           items.item_id,
            CASE WHEN length(CAST(items.item_json AS BLOB)) <= 512 THEN items.item_json END
     FROM (SELECT 1) LEFT JOIN activity ON TRUE LEFT JOIN sleep ON TRUE
     LEFT JOIN thread_items AS items ON items.rowid = sleep.rowid
@@ -162,6 +167,9 @@ TURN_CONTEXT_HEADER = re.compile(
     rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),'
     rb'"type":"turn_context","payload":\{"turn_id":'
 )
+TURN_END_EVENTS = {"task_complete", "task_completed", "task_failed", "turn_aborted"}
+LOG_ACTIVITY_ITEMS = {"AgentMessage", "Reasoning", "CommandExecution", "McpToolCall",
+                      "CollabAgentToolCall", "FileChange", "WebSearch", "ImageView"}
 
 
 def activity_query(history):
@@ -178,7 +186,16 @@ def activity_query(history):
     return None
 
 
-def turn_activity(history, thread, turn, archived, now, query, *, current=True):
+def recent_turns(history, thread, limit):
+    try:
+        return history.execute(TURN_SOURCE_SQL, (thread, limit)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if not str(exc).startswith("no such column:"):
+            raise
+        return history.execute(TURN_SQL, (thread, limit)).fetchall()
+
+
+def turn_activity(history, thread, turn, archived, now, query, *, current=True, request=None):
     if not turn:
         return "unknown", 0, None
     status = turn["status"]
@@ -195,41 +212,45 @@ def turn_activity(history, thread, turn, archived, now, query, *, current=True):
     if archived or completed is not None or not start_ms:
         return "unconfirmed", start_ms, None
     last_ms = start_ms
+    now_ms = now * 1000
+    activity_order = wake_ms = None
     if query:
         params = {"thread": thread, "turn": turn["turn_id"], "limit": ITEM_LIMIT,
-                  "turn_start": start_ms, "now": now * 1000}
+                  "turn_start": start_ms, "now": now_ms}
         activity = history.execute(query, params).fetchone()
         last_ms = activity[0] or start_ms
         if current and query == SLEEP_ACTIVITY_SQL:
-            _, activity_order, sleep_start, sleep_end, sleep_order, sleep_item = activity
-            if (type(sleep_start) is int and start_ms <= sleep_start <= params["now"]
-                    and type(sleep_order) is int):
-                deadline = sleep_deadline(sleep_start, sleep_item)
-                if deadline is not None:
-                    later_activity = last_ms > sleep_start or (
-                        last_ms == sleep_start and type(activity_order) is int and activity_order > sleep_order
-                    )
-                    if sleep_end is None and not later_activity:
-                        if deadline > params["now"]:
-                            return "sleeping", sleep_start, iso(deadline / 1000, "milliseconds")
-                        return "unconfirmed", sleep_start, None
-                    if type(sleep_end) is int and sleep_start <= sleep_end <= params["now"]:
-                        last_ms = max(last_ms, sleep_end)
+            _, activity_order, sleep_start, sleep_end, sleep_id, sleep_item = activity
+            if (type(sleep_start) is int and type(sleep_end) is int
+                    and start_ms <= sleep_start <= sleep_end <= now_ms):
+                duration = projected_sleep_duration(sleep_id, sleep_item)
+                # Both sources use the native call ID. Their start timestamps
+                # can differ, including when a prior call completed nearby.
+                if duration is not None and (request is None or (
+                        sleep_id == request.call_id and duration == request.duration_ms)):
+                    wake_ms = sleep_end
+                    last_ms = max(last_ms, wake_ms)
+    if (current and request is not None and start_ms <= request.requested_ms <= now_ms
+            and not request.superseded and wake_ms is None
+            and (type(activity_order) is not int or activity_order <= request.ordinal)):
+        deadline = request.requested_ms + request.duration_ms
+        if not request.returned and now_ms < deadline:
+            return "sleeping", request.requested_ms, iso(deadline / 1000, "milliseconds")
+        return "unconfirmed", request.requested_ms, None
     status = "running" if last_ms >= (now - FRESH_SECONDS) * 1000 else "unconfirmed"
     return status, last_ms, None
 
 
-def sleep_deadline(start_ms, item):
-    # The same-turn projection gives a distinct typed clock item. Its
-    # completion timestamp is written when the tool returns.
+def projected_sleep_duration(call_id, item):
     try:
         projection = json.loads(item) if item is not None else None
     except (TypeError, ValueError, RecursionError):
         return None
-    if isinstance(projection, dict) and projection.get("type") == "sleep":
+    if (isinstance(call_id, str) and call_id and isinstance(projection, dict)
+            and projection.get("type") == "sleep" and projection.get("id") == call_id):
         duration = projection.get("durationMs")
-        if type(duration) is int and 0 < duration <= 43_200_000:
-            return start_ms + duration
+        if type(duration) is int and 0 < duration <= MAX_SLEEP_MS:
+            return duration
     return None
 
 
@@ -415,6 +436,120 @@ def parent_assignment(stream, turn, author, recipient):
         return False
 
 
+class SleepRequest(NamedTuple):
+    call_id: str
+    ordinal: int
+    requested_ms: int
+    duration_ms: int
+    returned: bool = False
+    superseded: bool = False
+
+
+def native_sleep_request(record, payload, turn_id):
+    provenance = payload.get("internal_chat_message_metadata_passthrough")
+    metadata = record.get("metadata")
+    identifier = payload.get("call_id")
+    if (payload.get("namespace") != "clock" or payload.get("name") != "sleep"
+            or not isinstance(identifier, str) or not 0 < len(identifier) <= 128
+            or not isinstance(provenance, dict) or provenance.get("turn_id") != turn_id
+            or not isinstance(metadata, dict) or metadata.get("client_authored") is not False):
+        return None
+    args = json.loads(payload["arguments"])
+    duration = args.get("duration_ms") if isinstance(args, dict) else None
+    if type(duration) is not int or not 0 < duration <= MAX_SLEEP_MS:
+        return None
+    stamp = datetime.fromisoformat(record["timestamp"])
+    if stamp.tzinfo is None:
+        return None
+    return SleepRequest(identifier, record["ordinal"], round(stamp.timestamp() * 1000), duration)
+
+
+def sleep_request(stream, size, turn):
+    """Find the latest native clock request on the indexed turn."""
+    offset, ordinal = turn["rollout_byte_offset"], turn["rollout_ordinal"]
+    if (type(offset) is not int or not 0 <= offset < size or type(ordinal) is not int or ordinal < 0):
+        return None
+    turn_id = turn["turn_id"]
+    stream.seek(offset)
+    line = stream.readline(2048)
+    start = TURN_START_HEADER.match(line)
+    if not line.endswith(b"\n") or start is None or int(start[1]) != ordinal:
+        return None
+    if json.loads(line)["payload"]["turn_id"] != turn_id:
+        return None
+
+    # Large turns can still provide an exact-turn request within the tail.
+    # The call itself must name the indexed turn, and every subsequent record
+    # through EOF must be present so a newer turn or result cannot be missed.
+    tail = max(stream.tell(), size - SLEEP_SCAN_BYTES)
+    previous = ordinal
+    aligned = True
+    if tail > stream.tell():
+        stream.seek(tail - 1)
+        aligned = stream.read(1) == b"\n"
+        previous = None
+    records = stream.read(size - tail)
+    if (len(records) != size - tail or not records.endswith(b"\n")
+            or b'"namespace":"clock"' not in records or b'"name":"sleep"' not in records):
+        return None
+    if not aligned:
+        records = records.partition(b"\n")[2]
+
+    pending_calls = set()
+    request = None
+    for line in records[:-1].split(b"\n"):
+        record = json.loads(line)
+        sequence, record_type = record["ordinal"], record["type"]
+        if (type(sequence) is not int or sequence <= ordinal
+                or (previous is not None and sequence != previous + 1)):
+            return None
+        previous = sequence
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        kind = payload.get("type")
+        if record_type == "turn_context" and payload.get("turn_id") != turn_id:
+            return None
+        if record_type == "event_msg":
+            if kind == "task_started" or kind in TURN_END_EVENTS:
+                return None
+            if request is not None and kind in ("item_started", "item_completed"):
+                item = payload.get("item")
+                if not isinstance(item, dict) or payload.get("turn_id") != turn_id:
+                    continue
+                if (kind == "item_completed" and item.get("type") == "Extension"
+                        and item.get("kind") == "clock.sleep" and item.get("id") == request.call_id):
+                    request = request._replace(returned=True)
+                elif item.get("type") in LOG_ACTIVITY_ITEMS:
+                    request = request._replace(superseded=True)
+        elif record_type == "response_item":
+            identifier = payload.get("call_id")
+            if kind in ("function_call", "custom_tool_call"):
+                sleep = native_sleep_request(record, payload, turn_id) if kind == "function_call" else None
+                if sleep is not None:
+                    request = sleep._replace(superseded=bool(pending_calls))
+                elif request is not None:
+                    request = request._replace(superseded=True)
+                if isinstance(identifier, str):
+                    pending_calls.add(identifier)
+            elif kind in ("function_call_output", "custom_tool_call_output"):
+                if isinstance(identifier, str):
+                    pending_calls.discard(identifier)
+                if request is not None:
+                    if kind == "function_call_output" and identifier == request.call_id:
+                        request = request._replace(returned=True)
+                    else:
+                        request = request._replace(superseded=True)
+            elif request is not None and (kind in ("reasoning", "web_search_call", "image_generation_call")
+                                          or kind == "message" and payload.get("role") == "assistant"):
+                request = request._replace(superseded=True)
+    return request
+
+
+def sleep_file_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
 def local_path(value):
     # Codex can store the same local Windows drive path with a long-path prefix.
     if value.startswith("\\\\?\\") and re.match(r"[A-Za-z]:\\", value[4:]):
@@ -472,6 +607,8 @@ class Snapshot:
         self.cross_chat_ambiguous_receipts = set()
         self.cross_chat_retention_floor = 0
         self.turn_nodes = {}
+        self.sleep_lock = threading.Lock()
+        self.sleep_sources = OrderedDict()
 
     def alias(self, kind, raw):
         payload = (kind + "\0" + raw).encode("utf-8")
@@ -517,6 +654,43 @@ class Snapshot:
                 return None
             return path, info
         except (OSError, ValueError, RuntimeError):
+            return None
+
+    def turn_sleep(self, state, raw, turn, archived):
+        if (turn is None or archived or turn["status"] != "inProgress" or turn["completed_at"] is not None
+                or "rollout_byte_offset" not in turn.keys()):
+            return None
+        try:
+            row = state.execute("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0", (raw,)).fetchone()
+            if row is None:
+                return None
+            sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
+            source = self.rollout_file(sessions, raw, row["rollout_path"])
+            if source is None:
+                return None
+            path, info = source
+            version = sleep_file_version(info)
+            key = (path, version, turn["turn_id"], turn["rollout_byte_offset"], turn["rollout_ordinal"])
+            with self.sleep_lock:
+                cached = self.sleep_sources.get(raw)
+                if cached is not None and cached[0] == key:
+                    self.sleep_sources.move_to_end(raw)
+                    return cached[1]
+                with path.open("rb") as stream:
+                    if sleep_file_version(os.fstat(stream.fileno())) != version:
+                        return None
+                    try:
+                        request = sleep_request(stream, info.st_size, turn)
+                    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+                        request = None
+                    if sleep_file_version(os.fstat(stream.fileno())) != version:
+                        return None
+                self.sleep_sources[raw] = key, request
+                self.sleep_sources.move_to_end(raw)
+                if len(self.sleep_sources) > SLEEP_CACHE_LIMIT:
+                    self.sleep_sources.popitem(last=False)
+                return request
+        except (sqlite3.Error, OSError, ValueError, RuntimeError):
             return None
 
     def source_deliveries(self, sessions, raw, rollout, cached):
@@ -749,20 +923,15 @@ class Snapshot:
         if node is None:
             return None
         raw, parent, archived = node
-        with reader(self.folder / "thread_history_1.sqlite") as history:
-            source_supported = True
-            try:
-                turns = history.execute(TURN_SOURCE_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
-            except sqlite3.OperationalError as exc:
-                if not str(exc).startswith("no such column:"):
-                    raise
-                source_supported = False
-                turns = history.execute(TURN_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
+        with reader(self.folder / "state_5.sqlite") as state, reader(self.folder / "thread_history_1.sqlite") as history:
+            turns = recent_turns(history, raw, RECENT_TURN_LIMIT)
             now = time.time()
             query = activity_query(history) if any(turn["status"] == "inProgress" for turn in turns) else None
+            request = self.turn_sleep(state, raw, turns[0], archived) if turns else None
             result = []
             for index, turn in enumerate(turns):
-                status, _, wake = turn_activity(history, raw, turn, archived, now, query, current=index == 0)
+                status, _, wake = turn_activity(history, raw, turn, archived, now, query,
+                                                current=index == 0, request=request)
                 detail = {
                     "id": self.alias("turn", turn["turn_id"]),
                     "status": status,
@@ -772,7 +941,7 @@ class Snapshot:
                 if wake:
                     detail["sleepWakeAt"] = wake
                 result.append(detail)
-        if source_supported and turns and parent is not None:
+        if turns and parent is not None and "rollout_byte_offset" in turns[0].keys():
             assigned = self.assigned_turns(raw, parent, turns)
             for turn, detail in zip(turns, result):
                 detail["fromParent"] = turn["turn_id"] in assigned
@@ -838,11 +1007,12 @@ class Snapshot:
 
         def activity(raw, archived=None):
             if raw not in activities:
-                turn = history.execute(TURN_SQL, (raw, 1)).fetchone()
+                turn = next(iter(recent_turns(history, raw, 1)), None)
                 if archived is None and turn and turn["status"] == "inProgress":
                     flag = state.execute("SELECT archived FROM threads WHERE id = ?", (raw,)).fetchone()
                     archived = flag is None or flag[0]
-                status, stamp, _ = turn_activity(history, raw, turn, archived, now, query)
+                request = self.turn_sleep(state, raw, turn, archived)
+                status, stamp, _ = turn_activity(history, raw, turn, archived, now, query, request=request)
                 activities[raw] = turn, status, stamp
             return activities[raw]
 

@@ -55,7 +55,7 @@ Both chats must be in the current snapshot. The collector checks up to 1,024 rec
 
 ## Local data and coverage
 
-For Recent turns, Starbranch reads the selected agent’s turn metadata and checks a bounded portion of its session file at each indexed turn start for parent-assignment evidence. The browser receives turn aliases, status, timestamps and a parent-assignment flag. Sleep deadlines come from the typed sleep items Codex records for the current turn. When the expected wake time passes without new evidence, the status returns to **In progress · unconfirmed**. Task and message text stay out of the response.
+For Recent turns, Starbranch reads the selected agent’s turn metadata and checks a bounded portion of its session file at each indexed turn start for parent-assignment evidence. To show **Sleep requested**, it checks up to 256 KiB at the end of the session log for a native clock request on the current turn. A matching typed completion in Codex’s SQLite history confirms the clock returned. If the expected wake time passes without further activity or a confirmed completion, the status becomes **In progress · unconfirmed**. The browser receives turn aliases, status, timestamps and a parent-assignment flag.
 
 Live reads committed metadata from the current account’s `~/.codex` state and turn-history SQLite databases. It also checks the ends of recent local session files for delivered-message records. The server binds to the loopback address and opens the databases read-only. Other programs on the same PC can request the viewer’s metadata, including displayed chat names and project labels. For a message light, the browser receives only an event ID, sender and recipient aliases, and available send or delivery times.
 
