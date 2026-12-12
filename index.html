@@ -228,7 +228,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-status { color: #ced8e5; font-size: .78rem; font-weight: 650; }
 .live-status[data-status="running"] { color: var(--mint); }
 .live-status[data-status="completed"] { color: #b4cdf1; }
-.live-status:is([data-status="awaiting"], [data-status="unconfirmed"], [data-status="interrupted"]) { color: var(--gold); }
+.live-status:is([data-status="awaiting"], [data-status="sleeping"], [data-status="unconfirmed"], [data-status="interrupted"]) { color: var(--gold); }
 .live-status[data-status="failed"] { color: var(--rose); }
 .live-status::before { content: '○'; margin-inline-end: .32em; }
 .live-status[data-status="running"]::before { content: '●'; }
@@ -829,7 +829,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Jakarta',
   });
   const statuses = new Map([
-    ['running', 'Running'], ['awaiting', 'Awaiting'], ['waiting', 'Awaiting'],
+    ['running', 'Running'], ['sleeping', 'Sleep requested'], ['awaiting', 'Awaiting'], ['waiting', 'Awaiting'],
     ['idle', 'Idle'], ['unknown', 'Unknown'], ['unconfirmed', 'In progress · unconfirmed'], ['completed', 'Completed'],
     ['interrupted', 'Interrupted'], ['failed', 'Failed'],
   ]);
@@ -1087,7 +1087,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       return branch;
     }
     for (const root of roots) summarize(root);
-    const group = chat.status === 'running' ? 0 : chat.status === 'unconfirmed' ? 1 : 2;
+    const group = chat.status === 'running' ? 0 : ['sleeping', 'unconfirmed'].includes(chat.status) ? 1 : 2;
     let activity = activityTime(group === 0 ? chat.lastRunningActivityAt : chat.lastActivityAt, observed);
     if (activity === -Infinity) {
       // Older collectors only expose turn timestamps. A running chat's most
@@ -1211,8 +1211,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         element('span', '', 'Completed ' + showTime(turn.completedAt, '· no completion observed')),
       );
       item.append(header, times);
-      if (turn.status === 'unconfirmed' && Number.isFinite(Date.parse(turn.sleepWakeAt))) {
-        item.append(element('div', 'live-turn-times', 'Sleep requested · expected wake ' + showTime(turn.sleepWakeAt)));
+      if (turn.status === 'sleeping' && Number.isFinite(Date.parse(turn.sleepWakeAt))) {
+        times.append(element('span', '', 'Expected wake ' + showTime(turn.sleepWakeAt)));
       }
       return item;
     }));

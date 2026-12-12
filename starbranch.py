@@ -44,7 +44,6 @@ CROSS_CHAT_REFRESH_MS = 30 * 1000
 CROSS_CHAT_RETAIN_LIMIT = 4096
 CROSS_CHAT_LIMIT = 128
 RECENT_TURN_LIMIT = 5
-SLEEP_SCAN_BYTES = 2 * 1024 * 1024
 INDEX = Path(__file__).with_name("index.html")
 
 # This predicate matches Codex's partial index for interactive chats. SQLite
@@ -87,6 +86,31 @@ ITEM_ACTIVITY_SQL = """
            AND started_at_ms BETWEEN :turn_start AND :now))
       AND (completed_at_ms IS NULL OR (typeof(completed_at_ms) = 'integer'
            AND completed_at_ms BETWEEN coalesce(started_at_ms, :turn_start) AND :now))
+"""
+SLEEP_ACTIVITY_SQL = """
+    WITH recent AS MATERIALIZED (
+        SELECT rowid, item_type, started_at_ms, completed_at_ms, rollout_ordinal, updated_at_ordinal
+        FROM thread_items INDEXED BY idx_thread_items_by_turn_updated_page
+        WHERE thread_id = :thread AND turn_id = :turn
+        ORDER BY updated_at_ordinal DESC LIMIT :limit
+    ), activity AS (
+        SELECT coalesce(completed_at_ms, started_at_ms) AS stamp, updated_at_ordinal FROM recent
+        WHERE item_type IN ('agentMessage', 'reasoning', 'commandExecution', 'mcpToolCall',
+                            'collabAgentToolCall', 'fileChange', 'webSearch', 'imageView')
+          AND (started_at_ms IS NULL OR (typeof(started_at_ms) = 'integer'
+               AND started_at_ms BETWEEN :turn_start AND :now))
+          AND (completed_at_ms IS NULL OR (typeof(completed_at_ms) = 'integer'
+               AND completed_at_ms BETWEEN coalesce(started_at_ms, :turn_start) AND :now))
+        ORDER BY stamp DESC, updated_at_ordinal DESC LIMIT 1
+    ), sleep AS (
+        SELECT rowid, started_at_ms, completed_at_ms, updated_at_ordinal FROM recent
+        WHERE item_type = 'sleep' ORDER BY rollout_ordinal DESC LIMIT 1
+    )
+    SELECT activity.stamp, activity.updated_at_ordinal, sleep.started_at_ms, sleep.completed_at_ms,
+           sleep.updated_at_ordinal,
+           CASE WHEN length(CAST(items.item_json AS BLOB)) <= 512 THEN items.item_json END
+    FROM (SELECT 1) LEFT JOIN activity ON TRUE LEFT JOIN sleep ON TRUE
+    LEFT JOIN thread_items AS items ON items.rowid = sleep.rowid
 """
 MESSAGE_FAMILY_SQL = """
     SELECT e.child_thread_id AS id, t.agent_path
@@ -140,21 +164,23 @@ TURN_CONTEXT_HEADER = re.compile(
 )
 
 
-def has_item_activity(history):
-    # Preparing this query checks support without reading any turn items.
-    try:
-        history.execute("EXPLAIN " + ITEM_ACTIVITY_SQL, dict.fromkeys(
-            ("thread", "turn", "limit", "turn_start", "now"), 0))
-        return True
-    except sqlite3.OperationalError as exc:
-        if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
-            raise
-        return False
+def activity_query(history):
+    # Probe the shape without reading any rows. Older histories can still
+    # provide execution evidence even if their sleep projection is unavailable.
+    params = dict.fromkeys(("thread", "turn", "limit", "turn_start", "now"), 0)
+    for query in (SLEEP_ACTIVITY_SQL, ITEM_ACTIVITY_SQL):
+        try:
+            history.execute("EXPLAIN " + query, params)
+            return query
+        except sqlite3.OperationalError as exc:
+            if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
+                raise
+    return None
 
 
-def turn_activity(history, thread, turn, archived, now, item_activity):
+def turn_activity(history, thread, turn, archived, now, query, *, current=True):
     if not turn:
-        return "unknown", 0
+        return "unknown", 0, None
     status = turn["status"]
     started = turn["started_at"]
     start_ms = started * 1000 if type(started) is int and 0 < started <= now else 0
@@ -162,19 +188,49 @@ def turn_activity(history, thread, turn, archived, now, item_activity):
     if status in ("completed", "interrupted", "failed"):
         if (type(completed) is int and 0 < completed <= now
                 and (started is None or 0 < start_ms <= completed * 1000)):
-            return status, completed * 1000
-        return status, start_ms
+            return status, completed * 1000, None
+        return status, start_ms, None
     if status != "inProgress":
-        return "unknown", 0
+        return "unknown", 0, None
     if archived or completed is not None or not start_ms:
-        return "unconfirmed", start_ms
+        return "unconfirmed", start_ms, None
     last_ms = start_ms
-    if item_activity:
+    if query:
         params = {"thread": thread, "turn": turn["turn_id"], "limit": ITEM_LIMIT,
                   "turn_start": start_ms, "now": now * 1000}
-        last_ms = history.execute(ITEM_ACTIVITY_SQL, params).fetchone()[0] or start_ms
+        activity = history.execute(query, params).fetchone()
+        last_ms = activity[0] or start_ms
+        if current and query == SLEEP_ACTIVITY_SQL:
+            _, activity_order, sleep_start, sleep_end, sleep_order, sleep_item = activity
+            if (type(sleep_start) is int and start_ms <= sleep_start <= params["now"]
+                    and type(sleep_order) is int):
+                deadline = sleep_deadline(sleep_start, sleep_item)
+                if deadline is not None:
+                    later_activity = last_ms > sleep_start or (
+                        last_ms == sleep_start and type(activity_order) is int and activity_order > sleep_order
+                    )
+                    if sleep_end is None and not later_activity:
+                        if deadline > params["now"]:
+                            return "sleeping", sleep_start, iso(deadline / 1000, "milliseconds")
+                        return "unconfirmed", sleep_start, None
+                    if type(sleep_end) is int and sleep_start <= sleep_end <= params["now"]:
+                        last_ms = max(last_ms, sleep_end)
     status = "running" if last_ms >= (now - FRESH_SECONDS) * 1000 else "unconfirmed"
-    return status, last_ms
+    return status, last_ms, None
+
+
+def sleep_deadline(start_ms, item):
+    # The same-turn projection gives a distinct typed clock item. Its
+    # completion timestamp is written when the tool returns.
+    try:
+        projection = json.loads(item) if item is not None else None
+    except (TypeError, ValueError, RecursionError):
+        return None
+    if isinstance(projection, dict) and projection.get("type") == "sleep":
+        duration = projection.get("durationMs")
+        if type(duration) is int and 0 < duration <= 43_200_000:
+            return start_ms + duration
+    return None
 
 
 def iso(stamp, timespec="seconds"):
@@ -357,67 +413,6 @@ def parent_assignment(stream, turn, author, recipient):
         return event is not None and (event[1], event[2]) == (author, recipient)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         return False
-
-
-def sleep_wake_at(stream, size, turn, now):
-    """Return the nominal deadline of a verified, unresolved clock sleep."""
-    offset, ordinal = turn["rollout_byte_offset"], turn["rollout_ordinal"]
-    if (type(offset) is not int or not 0 <= offset < size or type(ordinal) is not int
-            or size - offset > SLEEP_SCAN_BYTES):
-        return None
-    stream.seek(offset)
-    line = stream.readline(2048)
-    start = TURN_START_HEADER.match(line)
-    if not line.endswith(b"\n") or start is None or int(start[1]) != ordinal:
-        return None
-    if json.loads(line)["payload"]["turn_id"] != turn["turn_id"]:
-        return None
-
-    # Keep the indexed start and the sleep in one bounded scan. A detached
-    # tail could contain a newer turn that the history index has yet to record.
-    remaining = size - stream.tell()
-    records = stream.read(remaining)
-    if len(records) != remaining or (records and not records.endswith(b"\n")):
-        return None
-    wake = call_id = None
-    previous_ordinal = ordinal
-    for line in records.splitlines():
-        record = json.loads(line)
-        if not isinstance(record, dict):
-            return None
-        sequence = record.get("ordinal")
-        if type(sequence) is not int or sequence != previous_ordinal + 1:
-            return None
-        previous_ordinal = sequence
-        payload = record.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        kind = payload.get("type")
-        if record.get("type") == "event_msg":
-            if kind in ("task_started", "task_complete", "task_completed", "task_failed", "turn_aborted"):
-                return None
-        elif record.get("type") == "response_item":
-            if kind == "function_call":
-                wake = call_id = None
-                if payload.get("namespace") != "clock" or payload.get("name") != "sleep":
-                    continue
-                identifier = payload.get("call_id")
-                if not isinstance(identifier, str) or not identifier:
-                    continue
-                args = json.loads(payload["arguments"])
-                duration = args.get("duration_ms") if isinstance(args, dict) else None
-                if type(duration) is not int or not 0 < duration <= 43_200_000:
-                    continue
-                stamp = datetime.fromisoformat(record["timestamp"])
-                if stamp.tzinfo is None:
-                    continue
-                requested = stamp.timestamp()
-                deadline = requested + duration / 1000
-                if turn["started_at"] <= requested <= now < deadline:
-                    call_id, wake = identifier, iso(deadline, "milliseconds")
-            elif kind == "function_call_output" and call_id is not None and payload.get("call_id") == call_id:
-                wake = call_id = None
-    return wake
 
 
 def local_path(value):
@@ -764,45 +759,30 @@ class Snapshot:
                 source_supported = False
                 turns = history.execute(TURN_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
             now = time.time()
-            item_activity = any(turn["status"] == "inProgress" for turn in turns) and has_item_activity(history)
-            result = [{
-                "id": self.alias("turn", turn["turn_id"]),
-                "status": turn_activity(history, raw, turn, archived, now, item_activity)[0],
-                "startedAt": iso(turn["started_at"]), "completedAt": iso(turn["completed_at"]),
-                "fromParent": False,
-            } for turn in turns]
+            query = activity_query(history) if any(turn["status"] == "inProgress" for turn in turns) else None
+            result = []
+            for index, turn in enumerate(turns):
+                status, _, wake = turn_activity(history, raw, turn, archived, now, query, current=index == 0)
+                detail = {
+                    "id": self.alias("turn", turn["turn_id"]),
+                    "status": status,
+                    "startedAt": iso(turn["started_at"]), "completedAt": iso(turn["completed_at"]),
+                    "fromParent": False,
+                }
+                if wake:
+                    detail["sleepWakeAt"] = wake
+                result.append(detail)
         if source_supported and turns and parent is not None:
             assigned = self.assigned_turns(raw, parent, turns)
             for turn, detail in zip(turns, result):
                 detail["fromParent"] = turn["turn_id"] in assigned
-        if source_supported and turns and not archived and result[0]["status"] == "unconfirmed":
-            turn = turns[0]
-            if turn["completed_at"] is None and type(turn["started_at"]) is int and 0 < turn["started_at"] <= now:
-                wake = self.expected_sleep_wake(raw, turn, now)
-                if wake:
-                    result[0]["sleepWakeAt"] = wake
         with self.lock:
             if self.turn_nodes.get(agent_id) != node:
                 return None
         return {"agentId": agent_id, "turns": result}
 
-    def expected_sleep_wake(self, raw, turn, now):
-        try:
-            with reader(self.folder / "state_5.sqlite") as state:
-                row = state.execute("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0", (raw,)).fetchone()
-            if row is None:
-                return None
-            sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
-            source = self.rollout_file(sessions, raw, row["rollout_path"])
-            if source is not None:
-                with source[0].open("rb") as stream:
-                    return sleep_wake_at(stream, source[1].st_size, turn, now)
-        except (sqlite3.Error, OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
-            return None
-        return None
-
     def collect(self, state, history, now, turn_nodes=None):
-        item_activity = has_item_activity(history)
+        query = activity_query(history)
         # Each seed query traverses an ordered index (rowid for new turns).
         # Resolve helper activity back to its root even if the root is old.
         turns = history.execute(
@@ -862,7 +842,7 @@ class Snapshot:
                 if archived is None and turn and turn["status"] == "inProgress":
                     flag = state.execute("SELECT archived FROM threads WHERE id = ?", (raw,)).fetchone()
                     archived = flag is None or flag[0]
-                status, stamp = turn_activity(history, raw, turn, archived, now, item_activity)
+                status, stamp, _ = turn_activity(history, raw, turn, archived, now, query)
                 activities[raw] = turn, status, stamp
             return activities[raw]
 
@@ -949,6 +929,8 @@ class Snapshot:
                     status = "running"
                 elif any(n["status"] == "unconfirmed" for n in nodes):
                     status = "unconfirmed"
+                elif any(n["status"] == "sleeping" for n in nodes):
+                    status = "sleeping"
                 chats.append({"id": root_node["id"], "title": root_node["label"], "project": chat_project,
                               "status": status, "nodes": nodes,
                               "lastRunningActivityAt": iso(running_ms / 1000, "milliseconds"),
@@ -959,7 +941,8 @@ class Snapshot:
         scope = (f"Latest {SEED_LIMIT} turn entries, {SEED_LIMIT} updates and {CHAT_LIMIT} interactive chats across local projects. "
                  f"Up to {CHAT_LIMIT} unarchived root chats and {NODE_LIMIT} nodes each. "
                  f"A pulse means Codex recorded a start or execution activity for that open turn in the last {FRESH_SECONDS} seconds. "
-                 "An open turn with no recent evidence is unconfirmed and may still be working. Missing history shows as unknown.")
+                 "A recorded sleep request stays quiet until its expected wake. An open turn with no recent "
+                 "evidence is unconfirmed and may still be working. Missing history shows as unknown.")
         if clipped:
             scope += " Some chats or branches are outside this snapshot."
         roots = {raw for raw, (_, parent, _) in message_nodes.items() if parent is None}

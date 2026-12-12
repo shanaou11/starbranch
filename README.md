@@ -37,6 +37,7 @@ Keep the terminal open while viewing. Press **Ctrl+C** there to stop the server.
 | Repeating pulse | Codex recorded a turn start or execution activity on that open turn within the last 90 seconds. |
 | A light within a card | A message traveled from the star in the light’s color to the other star. Parent and child use their branch. Siblings get a temporary arc. Both endpoints need to be visible in the focused diagram with motion enabled. |
 | A light between cards | A separate chat recorded delivery of a message. The light travels from the sender’s card to the receiving card. |
+| **Sleep requested** | Codex recorded a pending sleep on the current turn. The node stays quiet and **Inspect** shows the expected wake time. The chat can still show **Running** if another agent is working. |
 | **In progress · unconfirmed** | The turn is still open, but recent activity could not be confirmed. The agent may be waiting for a tool or still working. |
 | **Completed**, **Interrupted** or **Failed** | Codex recorded that outcome for the latest turn. **Unknown** means the collector could not identify a turn status. |
 
@@ -54,7 +55,7 @@ Both chats must be in the current snapshot. The collector checks up to 1,024 rec
 
 ## Local data and coverage
 
-For Recent turns, Starbranch reads the selected agent’s turn metadata and checks a bounded portion of its session file at each indexed turn start for parent-assignment evidence. The browser receives turn aliases, status, timestamps and a parent-assignment flag. Task and message text stay out of the response.
+For Recent turns, Starbranch reads the selected agent’s turn metadata and checks a bounded portion of its session file at each indexed turn start for parent-assignment evidence. The browser receives turn aliases, status, timestamps and a parent-assignment flag. Sleep deadlines come from the typed sleep items Codex records for the current turn. When the expected wake time passes without new evidence, the status returns to **In progress · unconfirmed**. Task and message text stay out of the response.
 
 Live reads committed metadata from the current account’s `~/.codex` state and turn-history SQLite databases. It also checks the ends of recent local session files for delivered-message records. The server binds to the loopback address and opens the databases read-only. Other programs on the same PC can request the viewer’s metadata, including displayed chat names and project labels. For a message light, the browser receives only an event ID, sender and recipient aliases, and available send or delivery times.
 
