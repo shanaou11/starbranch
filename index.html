@@ -225,6 +225,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-detail-header h3 { font-size: clamp(20px, 3vw, 31px); letter-spacing: -.025em; margin: 3px 0 7px; }
 .live-project-name { color: var(--mint); font-size: .86rem; font-weight: 650; }
 .live-detail-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 13px; color: var(--soft); font-size: .91rem; }
+.live-model-breakdown { margin-top: 11px; color: var(--soft); font-size: .82rem; }
+.live-model-breakdown h4 { margin: 0 0 5px; font-size: inherit; }
+.live-model-breakdown ul { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; }
+.live-model-breakdown li { min-width: 0; overflow-wrap: anywhere; }
+.live-model-breakdown li::before { content: '●'; margin-right: .45em; color: var(--model-tone, var(--soft)); font-size: .7em; }
 .live-status { color: #ced8e5; font-size: .78rem; font-weight: 650; }
 .live-status[data-status="running"] { color: var(--mint); }
 .live-status[data-status="completed"] { color: #b4cdf1; }
@@ -625,6 +630,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
           <p class="live-project-name" id="live-detail-project"></p>
           <h3 id="live-detail-title">Waiting for chats</h3>
           <p class="live-detail-summary" id="live-detail-summary"></p>
+          <section class="live-model-breakdown" id="live-model-breakdown" aria-labelledby="live-model-breakdown-title" hidden>
+            <h4 id="live-model-breakdown-title">Subagents by model and effort</h4>
+            <ul id="live-model-breakdown-list" role="list"></ul>
+          </section>
         </header>
         <div class="live-branches" id="live-branches"></div>
         <dl class="live-inspector" id="live-inspector" aria-label="Selected agent details" hidden></dl>
@@ -1956,6 +1965,30 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     return tree;
   }
 
+  function renderModelBreakdown(chat) {
+    const groups = new Map();
+    const agents = [...(chat?.children.get(chat.main?.id) ?? [])];
+    while (agents.length) {
+      const node = agents.pop();
+      agents.push(...(chat.children.get(node.id) ?? []));
+      const family = modelFamily(node.model);
+      const model = family || (typeof node.model === 'string' && node.model.trim()) || 'Unknown model';
+      const effort = typeof node.effort === 'string' ? node.effort.trim().toLowerCase() : '';
+      const key = JSON.stringify([model, effort]);
+      if (!groups.has(key)) groups.set(key, { family, model, effort, count: 0 });
+      groups.get(key).count++;
+    }
+    const entries = [...groups.values()].sort((a, b) => a.model.localeCompare(b.model) || a.effort.localeCompare(b.effort));
+    get('live-model-breakdown').hidden = entries.length === 0;
+    get('live-model-breakdown-list').replaceChildren(...entries.map(({ family, model, effort, count }) => {
+      const detail = effort === 'xhigh' ? ' Extra High'
+        : effort ? ' ' + effort[0].toUpperCase() + effort.slice(1) : ' · effort unknown';
+      const item = element('li', '', count + ' ' + model + detail);
+      if (family) item.style.setProperty('--model-tone', 'var(--' + models[family] + ')');
+      return item;
+    }));
+  }
+
   function renderDetails(chat, unavailable) {
     const focusId = document.activeElement?.dataset.agentId;
     const scroll = branches.scrollTop;
@@ -1965,6 +1998,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('live-detail-project').textContent = header ? projectName(header.project) : '';
     get('live-detail-title').textContent = header?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
     get('live-detail-summary').replaceChildren();
+    renderModelBreakdown(chat);
     branches.replaceChildren();
     if (chat) {
       const counts = chat.main ? relationshipSummary(...agentCounts(chat, chat.main)) : relationshipSummary(0, 0);
