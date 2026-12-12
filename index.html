@@ -1078,12 +1078,14 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const project = typeof chat.project === 'string' && chat.project.trim() ? chat.project : null;
     const branchInfo = new Map();
     function summarize(node) {
-      const branch = { size: 1, active: node.status === 'running', finished: terminal.has(node.status) };
+      const running = node.status === 'running';
+      const branch = { size: 1, active: running, finished: terminal.has(node.status), runningCount: Number(running) };
       for (const child of children.get(node.id) ?? []) {
         const sub = summarize(child);
         branch.size += sub.size;
         branch.active ||= sub.active;
         branch.finished &&= sub.finished;
+        branch.runningCount += sub.runningCount;
       }
       branchInfo.set(node.id, branch);
       return branch;
@@ -1816,9 +1818,13 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const summary = get('live-focus-summary');
     summary.replaceChildren();
     if (selection) {
+      const root = selection.main;
+      const runningAgents = root
+        ? selection.branchInfo.get(root.id).runningCount - Number(root.status === 'running') : 0;
       summary.append(
         statusLabel(selection.status),
-        document.createTextNode(relationshipSummary(...(selection.main ? agentCounts(selection, selection.main) : [0, 0]))),
+        element('span', '', textCount(runningAgents, 'agent') + ' running · '
+          + relationshipSummary(...(root ? agentCounts(selection, root) : [0, 0]))),
       );
     }
     if (unavailable) {
