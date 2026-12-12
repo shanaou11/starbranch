@@ -12,6 +12,7 @@ In the demo, select **Terra-01** in **Release review** and open **Inspect**. Ter
 
 1. Open the demo above and press **Play**. On a smaller screen, scroll down to keep the **Release review** stars in view. Use **Replay** if you miss a light.
 2. Watch **Release review**. About three seconds in, Sol sends a light back to Astra. Around five seconds, a light crosses to Sol’s sibling Terra. Around ten seconds, a violet light crosses from **Release review** to **Catalog review** when Catalog review records the delivery. Later, Luna-01 finishes and takes another assignment on the same star. Luna-02 appears on a new branch.
+3. Select **Import validation** to explore a crowded chat. Its card shows 120 direct agents and five grandchildren, with 63 of the 125 agents in the snapshot. Use **Fit** to see all running branches or **Inspect** for the model-and-effort breakdown across all 125 agents.
 
 The demo uses synthetic chats. To play offline, download [`index.html`](./index.html) with GitHub’s **Download raw file** button and open the saved file in your browser.
 

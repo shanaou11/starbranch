@@ -689,6 +689,33 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     return { id, model, effort, parent, assignments };
   }
 
+  function crowdedDemoChat() {
+    const root = agent('astra-03', 'Astra', 'High', null, assignment('Coordinate import validation'));
+    const direct = 120;
+    const grandchildren = 5;
+    const models = [
+      ['Sol', 'High', 0], ['Sol', 'Medium', 0], ['Sol', 'Low', 0],
+      ['Terra', 'Low', 0], ['Luna', 'Medium', 0], ['Luna', 'Low', 0],
+    ];
+    const id = index => 'import-' + String(index + 1).padStart(2, '0');
+    const descendants = Array.from({ length: direct + grandchildren }, (_, index) => {
+      const grandchild = index >= direct;
+      const running = grandchild ? index < direct + 4 : index < 12;
+      const group = models[index % models.length];
+      group[2]++;
+      const parent = grandchild ? id(index - direct) : root.id;
+      return agent(id(index), group[0], group[1], parent,
+        assignment(grandchild ? 'Verify imported samples' : 'Check import batch', 0, running ? Infinity : 0));
+    });
+    return {
+      name: 'Import validation',
+      project: 'Workbench',
+      // Model the Live snapshot cap while retaining all running agents and their parents.
+      agents: [root, ...descendants.slice(0, 63 - grandchildren), ...descendants.slice(direct)],
+      agentInventory: { direct, grandchildren, total: descendants.length, models },
+    };
+  }
+
   const demoChats = [
     {
       name: 'Release review',
@@ -726,14 +753,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       ],
     },
     { name: 'Notes index', project: 'Studio', agents: [agent('luna-04', 'Luna', 'Low', null, assignment('Index notes', 0, 0))] },
-    {
-      name: 'Import preview',
-      project: 'Workbench',
-      agents: [
-        agent('astra-03', 'Astra', 'High', null, assignment('Review import')),
-        agent('sol-04', 'Sol', 'Medium', 'astra-03', assignment('Check column mapping')),
-      ],
-    },
+    crowdedDemoChat(),
     { name: 'Weekly summary', project: 'Operations', agents: [agent('sol-05', 'Sol', 'Medium', null, assignment('Draft summary'))] },
     {
       name: 'Icon library',
@@ -2230,7 +2250,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   }
 
   function renderDemo() {
-    const chats = demoChats.map(({ name, project, agents }, index) => {
+    const chats = demoChats.map(({ name, project, agents, agentInventory }, index) => {
       const nodes = agents.flatMap(node => {
         const work = node.assignments.findLast(item => item.start <= elapsed);
         if (!work) return [];
@@ -2247,7 +2267,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         }];
       });
       return {
-        id: demoChatId(index), title: name, project, nodes,
+        id: demoChatId(index), title: name, project, nodes, agentInventory,
         status: nodes.some(node => node.status === 'running') ? 'running'
           : nodes.some(node => node.status === 'sleeping') ? 'sleeping' : 'completed',
       };
