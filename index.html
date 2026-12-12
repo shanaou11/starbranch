@@ -1857,7 +1857,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     details.append(
       element('span', '', projectName(chat.project)),
       statusLabel(chat.status),
-      element('span', '', relationshipSummary(...(chat.main ? agentCounts(chat, chat.main) : [0, 0]))),
+      element('span', '', chatRelationshipSummary(chat)),
     );
     labels.append(element('strong', 'live-mini-title', chat.title), details);
     const map = svgElement('svg', { class: 'live-mini-map', 'aria-hidden': 'true', viewBox: '-8 0 236 86' });
@@ -2061,12 +2061,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       button.type = 'button';
       button.dataset.liveChatId = chat.id;
       button.setAttribute('aria-pressed', chat.id === selection?.id);
-      const counts = chat.main ? agentCounts(chat, chat.main) : [0, 0];
       button.append(
         element('strong', '', chat.title),
         element('span', 'live-chat-project', projectName(chat.project)),
         statusLabel(chat.status),
-        element('span', 'live-chat-project', relationshipSummary(...counts)),
+        element('span', 'live-chat-project', chatRelationshipSummary(chat)),
       );
       button.addEventListener('click', () => selectChat(chat, get('live-detail')));
       list.append(button);
