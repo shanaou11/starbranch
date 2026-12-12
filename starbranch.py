@@ -44,6 +44,7 @@ CROSS_CHAT_REFRESH_MS = 30 * 1000
 CROSS_CHAT_RETAIN_LIMIT = 4096
 CROSS_CHAT_LIMIT = 128
 RECENT_TURN_LIMIT = 5
+SLEEP_SCAN_BYTES = 2 * 1024 * 1024
 INDEX = Path(__file__).with_name("index.html")
 
 # This predicate matches Codex's partial index for interactive chats. SQLite
@@ -356,6 +357,67 @@ def parent_assignment(stream, turn, author, recipient):
         return event is not None and (event[1], event[2]) == (author, recipient)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         return False
+
+
+def sleep_wake_at(stream, size, turn, now):
+    """Return the nominal deadline of a verified, unresolved clock sleep."""
+    offset, ordinal = turn["rollout_byte_offset"], turn["rollout_ordinal"]
+    if (type(offset) is not int or not 0 <= offset < size or type(ordinal) is not int
+            or size - offset > SLEEP_SCAN_BYTES):
+        return None
+    stream.seek(offset)
+    line = stream.readline(2048)
+    start = TURN_START_HEADER.match(line)
+    if not line.endswith(b"\n") or start is None or int(start[1]) != ordinal:
+        return None
+    if json.loads(line)["payload"]["turn_id"] != turn["turn_id"]:
+        return None
+
+    # Keep the indexed start and the sleep in one bounded scan. A detached
+    # tail could contain a newer turn that the history index has yet to record.
+    remaining = size - stream.tell()
+    records = stream.read(remaining)
+    if len(records) != remaining or (records and not records.endswith(b"\n")):
+        return None
+    wake = call_id = None
+    previous_ordinal = ordinal
+    for line in records.splitlines():
+        record = json.loads(line)
+        if not isinstance(record, dict):
+            return None
+        sequence = record.get("ordinal")
+        if type(sequence) is not int or sequence != previous_ordinal + 1:
+            return None
+        previous_ordinal = sequence
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        kind = payload.get("type")
+        if record.get("type") == "event_msg":
+            if kind in ("task_started", "task_complete", "task_completed", "task_failed", "turn_aborted"):
+                return None
+        elif record.get("type") == "response_item":
+            if kind == "function_call":
+                wake = call_id = None
+                if payload.get("namespace") != "clock" or payload.get("name") != "sleep":
+                    continue
+                identifier = payload.get("call_id")
+                if not isinstance(identifier, str) or not identifier:
+                    continue
+                args = json.loads(payload["arguments"])
+                duration = args.get("duration_ms") if isinstance(args, dict) else None
+                if type(duration) is not int or not 0 < duration <= 43_200_000:
+                    continue
+                stamp = datetime.fromisoformat(record["timestamp"])
+                if stamp.tzinfo is None:
+                    continue
+                requested = stamp.timestamp()
+                deadline = requested + duration / 1000
+                if turn["started_at"] <= requested <= now < deadline:
+                    call_id, wake = identifier, iso(deadline, "milliseconds")
+            elif kind == "function_call_output" and call_id is not None and payload.get("call_id") == call_id:
+                wake = call_id = None
+    return wake
 
 
 def local_path(value):
@@ -693,15 +755,13 @@ class Snapshot:
             return None
         raw, parent, archived = node
         with reader(self.folder / "thread_history_1.sqlite") as history:
-            source_supported = parent is not None
-            if source_supported:
-                try:
-                    turns = history.execute(TURN_SOURCE_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
-                except sqlite3.OperationalError as exc:
-                    if not str(exc).startswith("no such column:"):
-                        raise
-                    source_supported = False
-            if not source_supported:
+            source_supported = True
+            try:
+                turns = history.execute(TURN_SOURCE_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
+            except sqlite3.OperationalError as exc:
+                if not str(exc).startswith("no such column:"):
+                    raise
+                source_supported = False
                 turns = history.execute(TURN_SQL, (raw, RECENT_TURN_LIMIT)).fetchall()
             now = time.time()
             item_activity = any(turn["status"] == "inProgress" for turn in turns) and has_item_activity(history)
@@ -711,14 +771,35 @@ class Snapshot:
                 "startedAt": iso(turn["started_at"]), "completedAt": iso(turn["completed_at"]),
                 "fromParent": False,
             } for turn in turns]
-        if source_supported and turns:
+        if source_supported and turns and parent is not None:
             assigned = self.assigned_turns(raw, parent, turns)
             for turn, detail in zip(turns, result):
                 detail["fromParent"] = turn["turn_id"] in assigned
+        if source_supported and turns and not archived and result[0]["status"] == "unconfirmed":
+            turn = turns[0]
+            if turn["completed_at"] is None and type(turn["started_at"]) is int and 0 < turn["started_at"] <= now:
+                wake = self.expected_sleep_wake(raw, turn, now)
+                if wake:
+                    result[0]["sleepWakeAt"] = wake
         with self.lock:
             if self.turn_nodes.get(agent_id) != node:
                 return None
         return {"agentId": agent_id, "turns": result}
+
+    def expected_sleep_wake(self, raw, turn, now):
+        try:
+            with reader(self.folder / "state_5.sqlite") as state:
+                row = state.execute("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0", (raw,)).fetchone()
+            if row is None:
+                return None
+            sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
+            source = self.rollout_file(sessions, raw, row["rollout_path"])
+            if source is not None:
+                with source[0].open("rb") as stream:
+                    return sleep_wake_at(stream, source[1].st_size, turn, now)
+        except (sqlite3.Error, OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            return None
+        return None
 
     def collect(self, state, history, now, turn_nodes=None):
         item_activity = has_item_activity(history)

@@ -1211,6 +1211,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         element('span', '', 'Completed ' + showTime(turn.completedAt, '· no completion observed')),
       );
       item.append(header, times);
+      if (turn.status === 'unconfirmed' && Number.isFinite(Date.parse(turn.sleepWakeAt))) {
+        item.append(element('div', 'live-turn-times', 'Sleep requested · expected wake ' + showTime(turn.sleepWakeAt)));
+      }
       return item;
     }));
     setTurnsNote(turns.length ? '' : 'No recent turns observed.');
