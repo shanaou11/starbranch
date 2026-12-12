@@ -48,6 +48,9 @@ RECENT_TURN_LIMIT = 5
 SLEEP_SCAN_BYTES = 256 * 1024
 SLEEP_CACHE_LIMIT = CHAT_LIMIT * NODE_LIMIT
 MAX_SLEEP_MS = 43_200_000
+RESUME_HEADER_BYTES = 64 * 1024
+RESUME_SCAN_BYTES = 512 * 1024
+RESUME_PENDING_LIMIT = ITEM_LIMIT
 INDEX = Path(__file__).with_name("index.html")
 
 # This predicate matches Codex's partial index for interactive chats. SQLite
@@ -150,6 +153,10 @@ CROSS_CHAT_PAGE_SQL = """
       AND length(CAST(items.item_json AS BLOB)) <= :item_bytes
 """
 THREAD_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+SPLIT_ROLLOUT = re.compile(
+    r"rollout-[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?:-[0-9]{2}){2}-"
+    rf"({THREAD_UUID})_{THREAD_UUID}\.jsonl"
+)
 CROSS_CHAT_RECEIPT_HEADER = re.compile(
     r"<codex_delegation>\n  <source_thread_id>(" + THREAD_UUID + r")</source_thread_id>\n  <input>"
 )
@@ -167,9 +174,12 @@ TURN_CONTEXT_HEADER = re.compile(
     rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),'
     rb'"type":"turn_context","payload":\{"turn_id":'
 )
-TURN_END_EVENTS = {"task_complete", "task_completed", "task_failed", "turn_aborted"}
+TURN_END_EVENTS = {"task_complete": "completed", "task_completed": "completed",
+                   "task_failed": "failed", "turn_aborted": "interrupted"}
 LOG_ACTIVITY_ITEMS = {"AgentMessage", "Reasoning", "CommandExecution", "McpToolCall",
                       "CollabAgentToolCall", "FileChange", "WebSearch", "ImageView"}
+LOG_ACTIVITY_RESPONSES = {"function_call", "function_call_output", "custom_tool_call",
+                          "custom_tool_call_output", "reasoning", "web_search_call", "image_generation_call"}
 
 
 def activity_query(history):
@@ -230,14 +240,18 @@ def turn_activity(history, thread, turn, archived, now, query, *, current=True, 
                         sleep_id == request.call_id and duration == request.duration_ms)):
                     wake_ms = sleep_end
                     last_ms = max(last_ms, wake_ms)
-    if (current and request is not None and start_ms <= request.requested_ms <= now_ms
+    return open_turn_activity(start_ms, now_ms, last_ms, request if current else None, activity_order, wake_ms)
+
+
+def open_turn_activity(start_ms, now_ms, last_ms, request, activity_order=None, wake_ms=None):
+    if (request is not None and start_ms <= request.requested_ms <= now_ms
             and not request.superseded and wake_ms is None
             and (type(activity_order) is not int or activity_order <= request.ordinal)):
         deadline = request.requested_ms + request.duration_ms
         if not request.returned and now_ms < deadline:
             return "sleeping", request.requested_ms, iso(deadline / 1000, "milliseconds")
         return "unconfirmed", request.requested_ms, None
-    status = "running" if last_ms >= (now - FRESH_SECONDS) * 1000 else "unconfirmed"
+    status = "running" if last_ms >= now_ms - FRESH_SECONDS * 1000 else "unconfirmed"
     return status, last_ms, None
 
 
@@ -464,6 +478,47 @@ def native_sleep_request(record, payload, turn_id):
     return SleepRequest(identifier, record["ordinal"], round(stamp.timestamp() * 1000), duration)
 
 
+class NativeSleep:
+    def __init__(self):
+        self.pending = set()
+        self.overflow = False
+        self.request = None
+
+    def event(self, kind, item):
+        if self.request is None or not isinstance(item, dict):
+            return
+        if (kind == "item_completed" and item.get("type") == "Extension"
+                and item.get("kind") == "clock.sleep" and item.get("id") == self.request.call_id):
+            self.request = self.request._replace(returned=True)
+        elif item.get("type") in LOG_ACTIVITY_ITEMS:
+            self.request = self.request._replace(superseded=True)
+
+    def response(self, record, payload, turn_id, limit=None):
+        kind, identifier = payload.get("type"), payload.get("call_id")
+        if kind in ("function_call", "custom_tool_call"):
+            sleep = native_sleep_request(record, payload, turn_id) if kind == "function_call" else None
+            if sleep is not None:
+                self.request = sleep._replace(superseded=bool(self.pending) or self.overflow)
+            elif self.request is not None:
+                self.request = self.request._replace(superseded=True)
+            if isinstance(identifier, str):
+                if limit is None or (len(identifier) <= 128 and len(self.pending) < limit):
+                    self.pending.add(identifier)
+                else:
+                    self.overflow = True
+        elif kind in ("function_call_output", "custom_tool_call_output"):
+            if isinstance(identifier, str):
+                self.pending.discard(identifier)
+            if self.request is not None:
+                if kind == "function_call_output" and identifier == self.request.call_id:
+                    self.request = self.request._replace(returned=True)
+                else:
+                    self.request = self.request._replace(superseded=True)
+        elif self.request is not None and (kind in ("reasoning", "web_search_call", "image_generation_call")
+                                           or kind == "message" and payload.get("role") == "assistant"):
+            self.request = self.request._replace(superseded=True)
+
+
 def sleep_request(stream, size, turn):
     """Find the latest native clock request on the indexed turn."""
     offset, ordinal = turn["rollout_byte_offset"], turn["rollout_ordinal"]
@@ -495,8 +550,7 @@ def sleep_request(stream, size, turn):
     if not aligned:
         records = records.partition(b"\n")[2]
 
-    pending_calls = set()
-    request = None
+    sleep = NativeSleep()
     for line in records[:-1].split(b"\n"):
         record = json.loads(line)
         sequence, record_type = record["ordinal"], record["type"]
@@ -513,37 +567,113 @@ def sleep_request(stream, size, turn):
         if record_type == "event_msg":
             if kind == "task_started" or kind in TURN_END_EVENTS:
                 return None
-            if request is not None and kind in ("item_started", "item_completed"):
-                item = payload.get("item")
-                if not isinstance(item, dict) or payload.get("turn_id") != turn_id:
-                    continue
-                if (kind == "item_completed" and item.get("type") == "Extension"
-                        and item.get("kind") == "clock.sleep" and item.get("id") == request.call_id):
-                    request = request._replace(returned=True)
-                elif item.get("type") in LOG_ACTIVITY_ITEMS:
-                    request = request._replace(superseded=True)
+            if kind in ("item_started", "item_completed") and payload.get("turn_id") == turn_id:
+                sleep.event(kind, payload.get("item"))
         elif record_type == "response_item":
-            identifier = payload.get("call_id")
-            if kind in ("function_call", "custom_tool_call"):
-                sleep = native_sleep_request(record, payload, turn_id) if kind == "function_call" else None
-                if sleep is not None:
-                    request = sleep._replace(superseded=bool(pending_calls))
-                elif request is not None:
-                    request = request._replace(superseded=True)
-                if isinstance(identifier, str):
-                    pending_calls.add(identifier)
-            elif kind in ("function_call_output", "custom_tool_call_output"):
-                if isinstance(identifier, str):
-                    pending_calls.discard(identifier)
-                if request is not None:
-                    if kind == "function_call_output" and identifier == request.call_id:
-                        request = request._replace(returned=True)
-                    else:
-                        request = request._replace(superseded=True)
-            elif request is not None and (kind in ("reasoning", "web_search_call", "image_generation_call")
-                                          or kind == "message" and payload.get("role") == "assistant"):
-                request = request._replace(superseded=True)
-    return request
+            sleep.response(record, payload, turn_id)
+    return sleep.request
+
+
+def native_timestamp_ms(record):
+    stamp = datetime.fromisoformat(record["timestamp"])
+    if stamp.tzinfo is None:
+        raise ValueError("Missing rollout timezone")
+    return round(stamp.timestamp() * 1000)
+
+
+class ResumedRollout:
+    """Keep only the verified continuation and its newest turn's metadata."""
+
+    def __init__(self, raw, header, offset):
+        payload = header["payload"]
+        base = payload["history_base"]
+        ordinal = header["ordinal"]
+        base_offset = base["end_byte_offset"]
+        if (header["type"] != "session_meta" or payload["id"] != raw or payload["session_id"] != raw
+                or base["thread_id"] != raw or type(ordinal) is not int or ordinal <= 0
+                or type(base["end_ordinal_exclusive"]) is not int or base["end_ordinal_exclusive"] != ordinal
+                or type(base_offset) is not int or base_offset <= 0):
+            raise ValueError("Unverified rollout continuation")
+        self.raw = raw
+        self.base_ordinal = self.ordinal = ordinal
+        self.base_offset = base_offset
+        self.offset = offset
+        self.earliest_ms = native_timestamp_ms(header)
+        self.turn = None
+        self.has_context = False
+        self.last_ms = 0
+        self.sleep = NativeSleep()
+
+    def advance(self, data):
+        boundary = data.rfind(b"\n")
+        if boundary < 0:
+            return
+        for line in data[:boundary].split(b"\n"):
+            record = json.loads(line)
+            ordinal, kind, payload = record["ordinal"], record["type"], record["payload"]
+            if type(ordinal) is not int or ordinal != self.ordinal + 1 or kind == "session_meta":
+                raise ValueError("Unexpected rollout sequence")
+            self.ordinal = ordinal
+            if isinstance(payload, dict):
+                self.observe(record, kind, payload)
+            self.offset += len(line) + 1
+
+    def observe(self, record, kind, payload):
+        subtype = payload.get("type")
+        if kind == "event_msg" and subtype == "task_started":
+            turn_id, started = payload["turn_id"], payload["started_at"]
+            stamp = native_timestamp_ms(record)
+            if (not isinstance(turn_id, str) or re.fullmatch(THREAD_UUID, turn_id) is None
+                    or type(started) is not int or not 0 < started <= stamp // 1000
+                    or stamp < max(self.earliest_ms, self.last_ms)):
+                raise ValueError("Unverified rollout turn start")
+            self.turn = {"turn_id": turn_id, "status": "inProgress", "started_at": started,
+                         "completed_at": None, "rollout_ordinal": self.ordinal,
+                         "rollout_byte_offset": self.offset}
+            self.last_ms = stamp
+            self.has_context = False
+            self.sleep = NativeSleep()
+        elif self.turn is None:
+            return
+        elif kind == "turn_context":
+            self.has_context = payload.get("turn_id") == self.turn["turn_id"]
+        elif kind == "event_msg" and subtype in TURN_END_EVENTS:
+            if payload.get("turn_id") != self.turn["turn_id"] or self.turn["completed_at"] is not None:
+                raise ValueError("Unverified rollout turn end")
+            stamp = native_timestamp_ms(record)
+            if stamp < self.last_ms:
+                raise ValueError("Unordered rollout turn end")
+            self.turn.update(status=TURN_END_EVENTS[subtype], completed_at=stamp // 1000)
+            self.last_ms = stamp
+        elif self.has_context and self.turn["completed_at"] is None:
+            self.observe_activity(record, kind, payload, subtype)
+
+    def observe_activity(self, record, kind, payload, subtype):
+        turn_id = self.turn["turn_id"]
+        if kind == "event_msg" and subtype in ("item_started", "item_completed"):
+            if payload.get("thread_id") != self.raw or payload.get("turn_id") != turn_id:
+                return
+            item = payload.get("item")
+            self.sleep.event(subtype, item)
+            active = isinstance(item, dict) and item.get("type") in LOG_ACTIVITY_ITEMS
+        elif kind == "response_item":
+            provenance = payload.get("internal_chat_message_metadata_passthrough")
+            metadata = record.get("metadata")
+            if (not isinstance(provenance, dict) or provenance.get("turn_id") != turn_id
+                    or not isinstance(metadata, dict) or metadata.get("client_authored") is not False):
+                return
+            self.sleep.response(record, payload, turn_id, RESUME_PENDING_LIMIT)
+            active = (subtype in LOG_ACTIVITY_RESPONSES
+                      or subtype == "message" and payload.get("role") == "assistant")
+        else:
+            return
+        if active:
+            self.last_ms = max(self.last_ms, native_timestamp_ms(record))
+
+    def candidate(self, size):
+        if self.offset != size or not self.has_context or self.turn is None:
+            return None
+        return self.turn.copy(), self.last_ms, self.sleep.request, (self.base_ordinal, self.base_offset)
 
 
 def sleep_file_version(info):
@@ -609,6 +739,8 @@ class Snapshot:
         self.turn_nodes = {}
         self.sleep_lock = threading.Lock()
         self.sleep_sources = OrderedDict()
+        self.resume_lock = threading.Lock()
+        self.resume_sources = OrderedDict()
 
     def alias(self, kind, raw):
         payload = (kind + "\0" + raw).encode("utf-8")
@@ -637,35 +769,128 @@ class Snapshot:
             self.turn_nodes = {}
             raise
 
-    def rollout_file(self, sessions, raw, rollout):
+    def rollout_file(self, sessions, raw, rollout, *, split=False):
         if not isinstance(rollout, str) or not rollout:
             return None
         try:
             path = local_path(rollout)
-            filename_suffix = "-" + raw + ".jsonl"
-            if (not path.is_relative_to(local_path(str(self.folder / "sessions"))) or ".." in path.parts
-                    or not path.name.endswith(filename_suffix)):
+            if split:
+                match = SPLIT_ROLLOUT.fullmatch(path.name)
+                valid_name = match is not None and match[1] == raw
+            else:
+                valid_name = path.name.endswith("-" + raw + ".jsonl")
+            if (not valid_name or not path.is_relative_to(local_path(str(self.folder / "sessions")))
+                    or ".." in path.parts):
                 return None
-            path = local_path(str(path.resolve(strict=True)))
-            if not path.is_relative_to(sessions) or not path.name.endswith(filename_suffix):
+            resolved = local_path(str(path.resolve(strict=True)))
+            if not resolved.is_relative_to(sessions) or (resolved.name != path.name if split
+                    else not resolved.name.endswith("-" + raw + ".jsonl")):
                 return None
-            info = path.stat()
+            info = resolved.stat()
             if not stat.S_ISREG(info.st_mode):
                 return None
-            return path, info
+            return resolved, info
         except (OSError, ValueError, RuntimeError):
             return None
 
-    def turn_sleep(self, state, raw, turn, archived):
-        if (turn is None or archived or turn["status"] != "inProgress" or turn["completed_at"] is not None
-                or "rollout_byte_offset" not in turn.keys()):
+    def resumed_turn(self, raw, rollout):
+        if not isinstance(rollout, str) or SPLIT_ROLLOUT.fullmatch(local_path(rollout).name) is None:
             return None
         try:
-            row = state.execute("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0", (raw,)).fetchone()
-            if row is None:
-                return None
             sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
-            source = self.rollout_file(sessions, raw, row["rollout_path"])
+            source = self.rollout_file(sessions, raw, rollout, split=True)
+            if source is None:
+                return None
+            path, info = source
+            version = sleep_file_version(info)
+            with self.resume_lock:
+                cached = self.resume_sources.get(raw)
+                scan = None
+                if cached is not None and cached[0] == path:
+                    _, previous, scan, stalled = cached
+                    self.resume_sources.move_to_end(raw)
+                    if previous == version and (scan is None or stalled or scan.offset == info.st_size):
+                        return scan.candidate(info.st_size) if scan is not None else None
+                    # Codex appends to the open rollout. A replacement, shrink,
+                    # or edit without growth requires revalidating from its header.
+                    if previous != version and not (previous[:2] == version[:2]
+                            and previous[2] < version[2] and previous[3] <= version[3]):
+                        scan = None
+                with path.open("rb") as stream:
+                    if sleep_file_version(os.fstat(stream.fileno())) != version:
+                        return None
+                    try:
+                        if scan is None:
+                            header = stream.readline(RESUME_HEADER_BYTES)
+                            if not header.endswith(b"\n"):
+                                raise ValueError("Incomplete rollout header")
+                            scan = ResumedRollout(raw, json.loads(header), stream.tell())
+                        stream.seek(scan.offset)
+                        data = stream.read(min(info.st_size - scan.offset, RESUME_SCAN_BYTES))
+                    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+                        scan = None
+                    if sleep_file_version(os.fstat(stream.fileno())) != version:
+                        return None
+                stalled = False
+                if scan is not None:
+                    try:
+                        offset = scan.offset
+                        scan.advance(data)
+                        stalled = scan.offset == offset
+                    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+                        scan = None
+                self.resume_sources[raw] = path, version, scan, stalled
+                self.resume_sources.move_to_end(raw)
+                if len(self.resume_sources) > SLEEP_CACHE_LIMIT:
+                    self.resume_sources.popitem(last=False)
+                return scan.candidate(info.st_size) if scan is not None else None
+        except (OSError, ValueError, RuntimeError):
+            return None
+
+    def current_turn(self, state, history, raw, turn, archived, now, query):
+        request = None
+        if not archived and turn is not None and "rollout_byte_offset" in turn.keys():
+            row = state.execute("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0", (raw,)).fetchone()
+            if row is not None:
+                rollout = row["rollout_path"]
+                resumed = self.resumed_turn(raw, rollout)
+                if resumed is not None:
+                    native, stamp, local_request, base = resumed
+                    same_turn = native["turn_id"] == turn["turn_id"]
+                    projected_source = turn["rollout_ordinal"], turn["rollout_byte_offset"]
+                    native_source = native["rollout_ordinal"], native["rollout_byte_offset"]
+                    # Once the indexed turn is in this file, its exact start
+                    # tuple can also establish continuity with the projection.
+                    anchored = (projected_source == base or same_turn and projected_source == native_source
+                        or history.execute(
+                            "SELECT 1 FROM thread_turns WHERE thread_id = ? AND rollout_ordinal = ?"
+                            " AND rollout_byte_offset = ? LIMIT 1", (raw, *base)).fetchone())
+                    started_ms, now_ms = native["started_at"] * 1000, now * 1000
+                    if anchored and started_ms <= stamp <= now_ms:
+                        if same_turn:
+                            if native["completed_at"] is None:
+                                request = local_request
+                            elif turn["status"] == "inProgress" and turn["completed_at"] is None:
+                                visible = dict(turn, status=native["status"], completed_at=native["completed_at"])
+                                return visible, visible["status"], stamp, None
+                        elif (type(turn["rollout_ordinal"]) is int and native_source[0] > turn["rollout_ordinal"]
+                              and all(value is None or type(value) is int and 0 < value * 1000 <= started_ms
+                                      for value in (turn["started_at"], turn["completed_at"]))
+                              and not history.execute("SELECT 1 FROM thread_turns WHERE thread_id = ?"
+                                  " AND turn_id = ? LIMIT 1", (raw, native["turn_id"])).fetchone()):
+                            if native["completed_at"] is not None:
+                                return native, native["status"], stamp, None
+                            status, stamp, wake = open_turn_activity(started_ms, now_ms, stamp, local_request)
+                            return native, status, stamp, wake
+                elif turn["status"] == "inProgress" and turn["completed_at"] is None:
+                    request = self.turn_sleep(raw, rollout, turn)
+        status, stamp, wake = turn_activity(history, raw, turn, archived, now, query, request=request)
+        return turn, status, stamp, wake
+
+    def turn_sleep(self, raw, rollout, turn):
+        try:
+            sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
+            source = self.rollout_file(sessions, raw, rollout)
             if source is None:
                 return None
             path, info = source
@@ -690,7 +915,7 @@ class Snapshot:
                 if len(self.sleep_sources) > SLEEP_CACHE_LIMIT:
                     self.sleep_sources.popitem(last=False)
                 return request
-        except (sqlite3.Error, OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError):
             return None
 
     def source_deliveries(self, sessions, raw, rollout, cached):
@@ -927,11 +1152,17 @@ class Snapshot:
             turns = recent_turns(history, raw, RECENT_TURN_LIMIT)
             now = time.time()
             query = activity_query(history) if any(turn["status"] == "inProgress" for turn in turns) else None
-            request = self.turn_sleep(state, raw, turns[0], archived) if turns else None
+            current = self.current_turn(state, history, raw, turns[0], archived, now, query) if turns else None
+            visible_turns = turns
+            if current is not None:
+                older = turns[1:] if current[0]["turn_id"] == turns[0]["turn_id"] else turns[:RECENT_TURN_LIMIT - 1]
+                visible_turns = [current[0], *older]
             result = []
-            for index, turn in enumerate(turns):
-                status, _, wake = turn_activity(history, raw, turn, archived, now, query,
-                                                current=index == 0, request=request)
+            for index, turn in enumerate(visible_turns):
+                if index == 0:
+                    _, status, _, wake = current
+                else:
+                    status, _, wake = turn_activity(history, raw, turn, archived, now, query, current=False)
                 detail = {
                     "id": self.alias("turn", turn["turn_id"]),
                     "status": status,
@@ -943,7 +1174,7 @@ class Snapshot:
                 result.append(detail)
         if turns and parent is not None and "rollout_byte_offset" in turns[0].keys():
             assigned = self.assigned_turns(raw, parent, turns)
-            for turn, detail in zip(turns, result):
+            for turn, detail in zip(visible_turns, result):
                 detail["fromParent"] = turn["turn_id"] in assigned
         with self.lock:
             if self.turn_nodes.get(agent_id) != node:
@@ -1011,8 +1242,7 @@ class Snapshot:
                 if archived is None and turn and turn["status"] == "inProgress":
                     flag = state.execute("SELECT archived FROM threads WHERE id = ?", (raw,)).fetchone()
                     archived = flag is None or flag[0]
-                request = self.turn_sleep(state, raw, turn, archived)
-                status, stamp, _ = turn_activity(history, raw, turn, archived, now, query, request=request)
+                turn, status, stamp, _ = self.current_turn(state, history, raw, turn, archived, now, query)
                 activities[raw] = turn, status, stamp
             return activities[raw]
 
