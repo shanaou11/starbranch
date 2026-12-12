@@ -330,6 +330,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-sky-focus { border-color: #79c8c8; box-shadow: 0 0 24px #4fedd316; }
 .live-sky-focus .live-detail-header { border: 0; padding-bottom: 5px; }
 .live-sky-focus .live-detail-header h3 { font-size: clamp(24px, 3.2vw, 36px); }
+.live-focus-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .live-sky-wall.is-solo .live-sky-focus { grid-column: 1 / -1; }
 .live-space-viewport { max-height: min(525px, 64vh); overflow: auto; scrollbar-color: #435d73 transparent; }
 .live-sky-focus #live-focus-selection { padding: 8px 15px 11px; border-top: 1px solid #294357; }
@@ -467,6 +468,24 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   color: var(--soft);
   font-size: .78rem;
 }
+.live-space-viewport.is-fit { overflow: hidden; }
+.live-space-viewport.is-fit .live-space-stage { min-width: 0; }
+.live-space-viewport.is-fit :is(.live-space-node, .live-space-fold) {
+  width: var(--fit-target);
+  height: var(--fit-target);
+  min-height: 0;
+  max-width: none;
+  justify-content: center;
+  padding: 0;
+  transform: translate(-50%, -50%);
+}
+.live-space-viewport.is-fit .live-star {
+  width: var(--fit-target);
+  height: var(--fit-target);
+  flex-basis: var(--fit-target);
+}
+.live-space-viewport.is-fit .live-space-label { display: none; }
+.live-space-viewport.is-fit .live-space-fold { font-size: .68rem; white-space: nowrap; }
 .live-space-fold:hover { background: #193445; color: var(--text); }
 .live-side-skies, .live-other-skies { display: grid; gap: 12px; }
 .live-side-skies { grid-auto-rows: 1fr; }
@@ -577,7 +596,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     <section class="live-sky-wall" id="live-sky-wall" aria-label="Chat constellations">
       <article class="live-sky-focus" aria-labelledby="live-focus-title">
         <header class="live-detail-header">
-          <p class="live-project-name" id="live-focus-project"></p>
+          <div class="live-focus-heading">
+            <p class="live-project-name" id="live-focus-project"></p>
+            <button type="button" class="motion" id="live-fit" aria-controls="live-space-viewport" aria-pressed="false" hidden>Fit</button>
+          </div>
           <h3 id="live-focus-title">Waiting for chats</h3>
           <p class="live-detail-summary" id="live-focus-summary"></p>
         </header>
@@ -851,6 +873,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const crossChatLines = get('live-cross-chat-lines');
   const crossChatNotes = get('live-cross-chat-notes');
   const diagram = get('live-space-viewport');
+  const fitButton = get('live-fit');
+  let fitEnabled = false;
   const compactLayout = matchMedia('(max-width: 760px)');
   let folds = new Map();
   const seenMessages = new Map();
@@ -1423,6 +1447,42 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     return { items, width, height, compact, labelWidth, compactLabel };
   }
 
+  function fitGraph(items, width, height) {
+    // Keep each depth in its own column group. Split broad levels into
+    // several columns so stars remain individually selectable.
+    const rowLimit = Math.max(1, Math.floor(height / 32));
+    const levels = new Map();
+    for (const item of items) {
+      if (!levels.has(item.depth)) levels.set(item.depth, []);
+      levels.get(item.depth).push(item);
+    }
+    const orderedLevels = [...levels.values()];
+    const columnCount = orderedLevels.reduce((total, level) => total + Math.ceil(level.length / rowLimit), 0);
+    const columns = [];
+    function addColumns(group, count) {
+      for (let column = 0; column < count; column++) {
+        columns.push(group.slice(Math.floor(column * group.length / count),
+          Math.floor((column + 1) * group.length / count)));
+      }
+    }
+    if (columnCount * 32 <= width) {
+      for (const level of orderedLevels) addColumns(level, Math.ceil(level.length / rowLimit));
+    } else {
+      // A deep tree can have more levels than fit side by side.
+      const count = Math.min(items.length, Math.max(1, Math.ceil(Math.sqrt(items.length * width / height))));
+      addColumns(orderedLevels.flat(), count);
+    }
+    const target = Math.max(1, Math.min(28, Math.floor(width / columns.length),
+      Math.floor(height / Math.max(...columns.map(column => column.length)))));
+    columns.forEach((column, index) => {
+      column.forEach((item, row) => {
+        item.x = (index + .5) / columns.length;
+        item.y = (row + .5) / column.length;
+      });
+    });
+    return target;
+  }
+
   function makeLink(item, width, height, flow = false) {
     const d = edgePath(
       [item.parent.x * 100, item.parent.y * 100],
@@ -1676,6 +1736,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     button.type = 'button';
     button.dataset.fold = key;
     button.setAttribute('aria-expanded', expanded);
+    if (fitEnabled) {
+      button.textContent = (expanded ? '−' : '+') + count;
+      button.setAttribute('aria-label', (expanded ? 'Fold ' : 'Show ') + label);
+      button.title = button.getAttribute('aria-label');
+    }
     button.addEventListener('click', () => {
       if (expanded) {
         opened.delete(key);
@@ -1710,8 +1775,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       nodeId = chat.main.id;
       renderInspector(chat);
     }
-    const { items, width, height, compact, labelWidth, compactLabel } = layoutGraph(root);
+    const layout = layoutGraph(root);
+    const { items, compact, labelWidth, compactLabel } = layout;
+    const width = fitEnabled ? Math.max(1, diagram.clientWidth) : layout.width;
+    const height = fitEnabled ? Math.max(1, Math.min(layout.height, 525, Math.floor(innerHeight * .64))) : layout.height;
     const stage = element('div', 'live-space-stage');
+    if (fitEnabled) stage.style.setProperty('--fit-target', fitGraph(items, width, height) + 'px');
     stage.style.setProperty('--diagram-width', width + 'px');
     stage.style.setProperty('--compact-width', compact + 'px');
     stage.style.setProperty('--diagram-height', height + 'px');
@@ -1749,7 +1818,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     diagram.append(stage);
     diagram.scrollLeft = left;
     diagram.scrollTop = top;
-    if (!sameChat) {
+    if (!fitEnabled && !sameChat) {
       const target = items.find(item => item.node?.status === 'running') ?? items.find(item => item.node?.id === nodeId);
       if (target) {
         diagram.scrollTop = Math.max(0, target.y * height - diagram.clientHeight / 2);
@@ -1758,7 +1827,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     }
     if (refocus) {
       refocus.focus({ preventScroll: true });
-      if (changedFold) refocus.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (changedFold && !fitEnabled) refocus.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
     renderFocusSelection(chat);
   }
@@ -1816,6 +1885,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('live-focus-title').textContent = header?.title ?? (lastObservation ? 'No chat selected' : 'Waiting for chats');
     get('live-focus-project').textContent = header ? projectName(header.project) : '';
     const summary = get('live-focus-summary');
+    fitButton.hidden = !selection?.main;
+    skyWall.classList.toggle('is-solo', !remaining.length);
     summary.replaceChildren();
     if (selection) {
       const root = selection.main;
@@ -1844,7 +1915,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     side.hidden = remaining.length === 0;
     side.classList.toggle('is-busy', remaining.length > 2);
     others.hidden = remaining.length <= sideCount;
-    skyWall.classList.toggle('is-solo', !remaining.length);
     if (focusedCard && selection?.id === focusedCard) {
       diagram.focus({ preventScroll: true });
     } else if (focusedCard) {
@@ -2366,6 +2436,18 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   });
   get('focused').addEventListener('click', () => setWallView('focused'));
   get('busy').addEventListener('click', () => setWallView('busy'));
+  fitButton.addEventListener('click', () => {
+    fitEnabled = !fitEnabled;
+    fitButton.setAttribute('aria-pressed', fitEnabled);
+    fitButton.title = fitEnabled ? 'Return to the scrollable view' : 'Fit the diagram in the card';
+    diagram.classList.toggle('is-fit', fitEnabled);
+    diagram.scrollTop = diagram.scrollLeft = 0;
+    diagram.dataset.chatId = '';
+    renderDiagram(selectedChat);
+  });
+  addEventListener('resize', () => {
+    if (fitEnabled && !inspecting && selectedChat?.main) renderDiagram(selectedChat);
+  });
   get('restart').addEventListener('click', () => playReplay(true));
   get('transport').addEventListener('click', () => {
     if (playback === 'playing') pauseReplay();
