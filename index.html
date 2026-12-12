@@ -553,14 +553,14 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     <section class="timeline" id="demo-timeline" aria-label="Demo timeline">
       <button type="button" class="transport" id="transport">
         <span class="icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path id="transport-icon" d="M5 2 17 10 5 18Z"/></svg></span>
-        <span><span id="transport-label">Play</span><small class="play-hint" id="play-hint">Watch Luna return</small></span>
+        <span><span id="transport-label">Play</span><small class="play-hint" id="play-hint">Watch Terra wake</small></span>
       </button>
       <div class="track-wrap">
         <div class="track" id="track" role="progressbar" aria-label="Replay progress" aria-valuemin="0" aria-valuemax="24" aria-valuenow="0"></div>
         <div class="times" aria-hidden="true"><span id="elapsed">0:00</span><span id="duration">0:24</span></div>
       </div>
       <div class="mode" id="mode">Preview</div>
-      <ol class="checkpoints" id="checkpoints" aria-label="Luna replay milestones"></ol>
+      <ol class="checkpoints" id="checkpoints" aria-label="Replay milestones"></ol>
     </section>
     <p class="sr-only" id="announcement" aria-live="polite"></p>
     <div class="live-filters">
@@ -635,10 +635,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const duration = 24000;
   const lunaFinished = 11300;
   const lunaReturns = 14000;
+  const terraWakes = 16000;
   const secondLunaStarts = 17200;
   const checkpoints = [
     [lunaFinished, 'Luna-01 finishes'],
     [lunaReturns, 'Luna-01 returns'],
+    [terraWakes, 'Terra-01 wakes'],
     [secondLunaStarts, 'Luna-02 spawns'],
   ];
   const models = {
@@ -648,8 +650,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     Luna: 'rose',
   };
 
-  function assignment(label, start = 0, finish = Infinity) {
-    return { label, start, finish };
+  function assignment(label, start = 0, finish = Infinity, sleep = []) {
+    return { label, start, finish, sleep };
   }
 
   function agent(id, model, effort, parent, ...assignments) {
@@ -662,8 +664,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       project: 'Studio',
       agents: [
         agent('astra-01', 'Astra', 'Medium', null, assignment('Coordinate review', 0, duration)),
-        agent('sol-01', 'Sol', 'Medium', 'astra-01', assignment('Check form recovery', 2000, 9000)),
-        agent('terra-01', 'Terra', 'Low', 'astra-01', assignment('Verify layout', 4300, 11800)),
+        agent('sol-01', 'Sol', 'Medium', 'astra-01', assignment('Check form recovery', 2000, 19000)),
+        agent('terra-01', 'Terra', 'Low', 'astra-01', assignment('Verify layout', 4300, 20000, [5000, terraWakes])),
         agent('luna-01', 'Luna', 'Low', 'sol-01',
           assignment('Test draft restore', 6400, lunaFinished),
           assignment('Check restore log', lunaReturns, 20700)),
@@ -749,7 +751,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     ...demoMessages.map(message => message.at),
     ...demoCrossChatMessages.flatMap(({ sentAt, receivedAt }) => [sentAt, receivedAt]),
     ...demoChats.flatMap(chat => chat.agents.flatMap(node =>
-      node.assignments.flatMap(work => [work.start, work.finish]))),
+      node.assignments.flatMap(work => [work.start, work.finish, ...work.sleep]))),
   ].filter(Number.isFinite))].sort((a, b) => a - b);
   const demoEpoch = Date.UTC(2024, 0, 1);
   const demoTimestamp = time => new Date(demoEpoch + time).toISOString();
@@ -1164,6 +1166,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     ];
     if (!live) {
       fields.unshift(['Assignment', node.work.label]);
+      if (node.status === 'sleeping') {
+        fields.push(['Expected wake', formatTime(Date.parse(node.sleepWakeAt) - demoEpoch) + ' in replay']);
+      }
       fields.push(['Completed assignments', node.history.map(work =>
         work.label + ' · ' + formatTime(work.finish)).join(' / ') || 'None yet']);
     }
@@ -2105,9 +2110,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         const work = node.assignments.findLast(item => item.start <= elapsed);
         if (!work) return [];
         const completed = work.finish <= elapsed;
+        const [sleepStart, sleepEnd] = work.sleep;
+        const sleeping = !completed && sleepStart <= elapsed && elapsed < sleepEnd;
         return [{
           id: node.id, parentId: node.parent, label: node.model + '-' + node.id.split('-').at(-1),
-          model: node.model, effort: node.effort, status: completed ? 'completed' : 'running',
+          model: node.model, effort: node.effort, status: completed ? 'completed' : sleeping ? 'sleeping' : 'running',
+          sleepWakeAt: sleeping ? demoTimestamp(sleepEnd) : null,
           startedAt: demoTimestamp(work.start), completedAt: completed ? demoTimestamp(work.finish) : null,
           turnId: node.id + '-turn-' + (node.assignments.indexOf(work) + 1),
           work, history: node.assignments.filter(item => item.finish <= elapsed),
@@ -2115,7 +2123,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       });
       return {
         id: demoChatId(index), title: name, project, nodes,
-        status: nodes.some(node => node.status === 'running') ? 'running' : 'completed',
+        status: nodes.some(node => node.status === 'running') ? 'running'
+          : nodes.some(node => node.status === 'sleeping') ? 'sleeping' : 'completed',
       };
     });
     crossChatMessages = demoCrossChatMessages.filter(({ sentAt }) => sentAt <= elapsed).map(message => ({

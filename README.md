@@ -4,6 +4,8 @@ Starbranch shows your local Codex chats as a wall of constellations. Each star i
 
 **[Play demo](https://shanaou11.github.io/starbranch/)** · Open the sample chat wall in your browser.
 
+In the demo, select **Terra-01** in **Release review** and open **Inspect**. Terra sleeps from **0:05** to **0:16** while **Sol-01** keeps working. The expected wake time clears when Terra resumes. Press **Play** to see the full sequence.
+
 ![Starbranch’s offline demo showing a gold message light traveling from Sol to its sibling Terra in the Release review chat.](docs/demo.png)
 
 ## Try the demo
