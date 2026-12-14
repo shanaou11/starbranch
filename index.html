@@ -574,6 +574,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <p class="live-connection" id="live-connection" role="status" data-state="demo">Offline demo</p>
     </header>
     <p class="live-notice" id="live-notice" hidden></p>
+    <p class="live-notice" id="live-evidence-note" role="status" hidden></p>
     <section class="timeline" id="demo-timeline" aria-label="Demo timeline">
       <button type="button" class="transport" id="transport">
         <span class="icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path id="transport-icon" d="M5 2 17 10 5 18Z"/></svg></span>
@@ -644,7 +645,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         </section>
         <section class="live-turns" id="live-cross-chat-history" aria-labelledby="live-cross-chat-heading" hidden>
           <h4 id="live-cross-chat-heading">Cross-chat messages</h4>
-          <p id="live-cross-chat-empty">No cross-chat messages observed.</p>
+          <p id="live-cross-chat-note" role="status"></p>
           <ol id="live-cross-chat-list" role="list"></ol>
         </section>
       </section>
@@ -934,6 +935,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   let turnsRequest;
   let turnsFingerprint;
   let messageGraph;
+  let liveEvidence = {};
   let crossChatMessages = [];
   let crossChatCards = new Map();
   let crossChatBaseline;
@@ -986,7 +988,46 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   function chatRelationshipSummary(chat) {
     const inventory = chat.agentInventory;
     if (inventory) return relationshipSummary(inventory.direct, inventory.grandchildren);
-    return relationshipSummary(...(chat.main ? agentCounts(chat, chat.main) : [0, 0]));
+    return relationshipSummary(...(chat.main ? agentCounts(chat, chat.main) : [0, 0])) +
+      (live ? ' in this snapshot' : '');
+  }
+
+  function snapshotCoverage(chat) {
+    const shown = chat.nodes.size - Number(Boolean(chat.main));
+    const total = chat.agentInventory?.total;
+    return total > shown ? shown + ' of ' + textCount(total, 'agent') + ' in this snapshot' : '';
+  }
+
+  function evidenceStatus(value) {
+    return ['available', 'partial', 'unavailable'].includes(value) ? value : 'unreported';
+  }
+
+  function messageEvidence(value, rows) {
+    return Array.isArray(rows) ? evidenceStatus(value) : 'unavailable';
+  }
+
+  function evidenceNote(status, label) {
+    if (status === 'partial') return label + ' evidence is partial.';
+    if (status === 'unavailable') return label + ' evidence is unavailable.';
+    if (status === 'unreported') return 'This collector does not report ' + label.toLowerCase() + ' coverage.';
+    return '';
+  }
+
+  function renderLiveEvidence() {
+    const message = live && lastObservation ? [
+      evidenceNote(liveEvidence.activity, 'Turn activity'),
+      evidenceNote(liveEvidence.messages, 'Agent message'),
+      evidenceNote(liveEvidence.crossChatMessages, 'Cross-chat message'),
+    ].filter(Boolean).join(' ') : '';
+    const note = get('live-evidence-note');
+    if (note.textContent !== message) note.textContent = message;
+    note.hidden = !message;
+  }
+
+  function continuousEvidence(before, after) {
+    // A recovered source can reveal history collected during a gap.
+    return before !== 'unavailable' && after !== 'unavailable' &&
+      !(before === 'partial' && after === 'available');
   }
 
   function activityTime(value, observed) {
@@ -1052,12 +1093,28 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       ? ' · ' + id : '');
   }
 
+  function renderCrossChatNote(hasMessages) {
+    const coverage = live ? evidenceNote(liveEvidence.crossChatMessages, 'Cross-chat message') : '';
+    const stale = live && state !== 'connected' && lastObservation;
+    const message = [
+      coverage || (!hasMessages ? 'No cross-chat messages observed.' : ''),
+      stale ? 'Showing the last observation.' : '',
+    ].filter(Boolean).join(' ');
+    const note = get('live-cross-chat-note');
+    if (note.textContent !== message) note.textContent = message;
+    note.hidden = !message;
+  }
+
+  function isSelectedChatMessage({ from, to }) {
+    return from === selectedChat.id || to === selectedChat.id;
+  }
+
   function renderCrossChatHistory() {
     const panel = get('live-cross-chat-history');
     panel.hidden = !inspecting || !selectedChat;
     if (panel.hidden) return;
-    const messages = crossChatMessages.filter(({ from, to }) => from === selectedChat.id || to === selectedChat.id);
-    get('live-cross-chat-empty').hidden = messages.length > 0;
+    const messages = crossChatMessages.filter(isSelectedChatMessage);
+    renderCrossChatNote(messages.length > 0);
     get('live-cross-chat-list').replaceChildren(...messages.map(({ from, to, sentAt, receivedAt }) => {
       const row = element('li');
       const route = element('strong', 'live-cross-chat-route', crossChatName(from) + ' → ' + crossChatName(to));
@@ -1138,13 +1195,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const branchInfo = new Map();
     function summarize(node) {
       const running = node.status === 'running';
-      const branch = { size: 1, active: running, finished: terminal.has(node.status), runningCount: Number(running) };
+      const branch = { size: 1, active: running, finished: terminal.has(node.status) };
       for (const child of children.get(node.id) ?? []) {
         const sub = summarize(child);
         branch.size += sub.size;
         branch.active ||= sub.active;
         branch.finished &&= sub.finished;
-        branch.runningCount += sub.runningCount;
       }
       branchInfo.set(node.id, branch);
       return branch;
@@ -1212,6 +1268,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     inspector.hidden = !node;
     if (!node) return;
     const parent = chat.nodes.get(chat.parents.get(node.id));
+    const snapshotDelegation = live || Boolean(snapshotCoverage(chat));
     const fields = [
       ['Agent', node.label || 'Unnamed agent'],
       ['Agent ID', node.id],
@@ -1223,7 +1280,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       ['Completed', live ? showTime(node.completedAt, 'No completion observed')
         : node.completedAt ? formatTime(node.work.finish) : 'In progress'],
       ['Turn ID', node.turnId || 'Unknown'],
-      ['Delegation', relationshipSummary(...agentCounts(chat, node))],
+      node === chat.main ? ['Delegation', chatRelationshipSummary(chat)] : [
+        snapshotDelegation ? 'Delegation in snapshot' : 'Delegation', relationshipSummary(...agentCounts(chat, node)),
+      ],
     ];
     if (!live) {
       fields.unshift(['Assignment', node.work.label]);
@@ -1260,29 +1319,33 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     setTurnsNote(message);
   }
 
-  function renderRecentTurns(turns) {
+  function renderRecentTurns(turns, parentAssignments) {
     const fingerprint = JSON.stringify(turns);
-    if (fingerprint === turnsFingerprint) return;
-    turnsFingerprint = fingerprint;
-    turnsList.replaceChildren(...turns.map(turn => {
-      const item = element('li');
-      const header = element('div', 'live-turn-header');
-      header.append(statusLabel(turn.status));
-      if (turn.fromParent === true) {
-        header.append(element('span', 'live-turn-assignment', 'New assignment from parent'));
-      }
-      const times = element('div', 'live-turn-times');
-      times.append(
-        element('span', '', 'Started ' + showTime(turn.startedAt, '· unknown')),
-        element('span', '', 'Completed ' + showTime(turn.completedAt, '· no completion observed')),
-      );
-      item.append(header, times);
-      if (turn.status === 'sleeping' && Number.isFinite(Date.parse(turn.sleepWakeAt))) {
-        times.append(element('span', '', 'Expected wake ' + showTime(turn.sleepWakeAt)));
-      }
-      return item;
-    }));
-    setTurnsNote(turns.length ? '' : 'No recent turns observed.');
+    if (fingerprint !== turnsFingerprint) {
+      turnsList.replaceChildren(...turns.map(turn => {
+        const item = element('li');
+        const header = element('div', 'live-turn-header');
+        header.append(statusLabel(turn.status));
+        if (turn.fromParent === true) {
+          header.append(element('span', 'live-turn-assignment', 'New assignment from parent'));
+        }
+        const times = element('div', 'live-turn-times');
+        times.append(
+          element('span', '', 'Started ' + showTime(turn.startedAt, '· unknown')),
+          element('span', '', 'Completed ' + showTime(turn.completedAt, '· no completion observed')),
+        );
+        item.append(header, times);
+        if (turn.status === 'sleeping' && Number.isFinite(Date.parse(turn.sleepWakeAt))) {
+          times.append(element('span', '', 'Expected wake ' + showTime(turn.sleepWakeAt)));
+        }
+        return item;
+      }));
+      turnsFingerprint = fingerprint;
+    }
+    setTurnsNote([
+      turns.length ? '' : 'No recent turns observed.',
+      evidenceNote(parentAssignments, 'Parent assignment'),
+    ].filter(Boolean).join(' '));
   }
 
   function currentTurnsAgent() {
@@ -1299,7 +1362,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     function fail() {
       if (turnsRequest !== request) return;
       cancelTurnsRequest();
-      if (canFetchTurns(agent)) resetTurns('Recent turns are unavailable. Retrying automatically.');
+      if (canFetchTurns(agent)) {
+        setTurnsNote(turnsList.childElementCount
+          ? 'Recent turns could not be refreshed. Showing the last observed turns. Retrying automatically.'
+          : 'Recent turns are unavailable. Retrying automatically.');
+      }
     }
     request.deadline = setTimeout(fail, requestTimeout);
     try {
@@ -1310,7 +1377,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       const data = await response.json();
       if (turnsRequest !== request || !canFetchTurns(agent)) return;
       if (data?.agentId !== agent || !Array.isArray(data.turns)) throw new Error('Invalid recent turns');
-      renderRecentTurns(data.turns.slice(0, 5));
+      const recent = data.turns.slice(0, 5);
+      if (!recent.every(turn => turn && typeof turn.id === 'string' && typeof turn.status === 'string'
+          && [turn.startedAt, turn.completedAt, turn.sleepWakeAt].every(value => value == null || typeof value === 'string'))) {
+        throw new Error('Invalid recent turn record');
+      }
+      renderRecentTurns(recent, evidenceStatus(data.evidence?.parentAssignments));
       clearTimeout(request.deadline);
       turnsRequest = undefined;
     } catch {
@@ -1330,8 +1402,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     if (!canFetchTurns(agent)) {
       cancelTurnsRequest();
       if (agent && !document.hidden) {
-        resetTurns(state === 'disconnected' || state === 'stale'
-          ? 'Recent turns are unavailable until the collector reconnects.' : 'Waiting for the live collector…');
+        if (turnsList.childElementCount) {
+          setTurnsNote('Showing the last observed turns until the collector reconnects.');
+        } else {
+          setTurnsNote(state === 'disconnected' || state === 'stale'
+            ? 'Recent turns are unavailable until the collector reconnects.' : 'Waiting for the live collector…');
+        }
       }
       return;
     }
@@ -1907,7 +1983,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 
   function emptyChatMessage() {
     if (!live) return 'No example chats in this project.';
-    if (!lastObservation) return 'Waiting for the local collector.';
+    if (!lastObservation) {
+      return state === 'disconnected' ? 'No live observation is available.' : 'Waiting for the local collector.';
+    }
     return projectSelect.value === 'all' ? 'No chats observed.' : 'No chats observed in this project.';
   }
 
@@ -1924,18 +2002,13 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     skyWall.classList.toggle('is-solo', !remaining.length);
     summary.replaceChildren();
     if (selection) {
-      const root = selection.main;
-      const runningAgents = root
-        ? selection.branchInfo.get(root.id).runningCount - Number(root.status === 'running') : 0;
+      const runningAgents = [...selection.nodes.values()].filter(node => node !== selection.main && node.status === 'running').length;
       summary.append(
         statusLabel(selection.status),
-        element('span', '', textCount(runningAgents, 'agent') + ' running · ' + chatRelationshipSummary(selection)),
+        element('span', '', textCount(runningAgents, 'agent') + ' running in snapshot · ' + chatRelationshipSummary(selection)),
       );
-      const shown = selection.nodes.size - Number(Boolean(root));
-      if (selection.agentInventory?.total > shown) {
-        summary.append(element('small', '', shown + ' of '
-          + textCount(selection.agentInventory.total, 'agent') + ' in this snapshot'));
-      }
+      const coverage = snapshotCoverage(selection);
+      if (coverage) summary.append(element('small', '', coverage));
     }
     if (unavailable) {
       visibleMotion.disconnect();
@@ -2038,7 +2111,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     renderModelBreakdown(chat);
     branches.replaceChildren();
     if (chat) {
-      get('live-detail-summary').append(statusLabel(chat.status), document.createTextNode(chatRelationshipSummary(chat)));
+      const summary = get('live-detail-summary');
+      summary.append(statusLabel(chat.status), document.createTextNode(chatRelationshipSummary(chat)));
+      const coverage = snapshotCoverage(chat);
+      if (coverage) summary.append(element('small', '', coverage));
       branches.append(chat.nodes.size ? renderTree(chat) : element('p', 'live-empty', 'No agents have been observed for this chat.'));
     }
     renderInspector(chat);
@@ -2093,7 +2169,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     }
     list.scrollTop = scroll;
     const running = filtered.filter(chat => chat.status === 'running').length;
-    get('live-list-count').textContent = running + ' running of ' + textCount(filtered.length, 'chat');
+    get('live-list-count').textContent = running + ' running of ' + textCount(filtered.length, 'chat') + ' in snapshot';
     const companions = visible.filter(chat => chat.id !== selection?.id);
     const remaining = wallViews[live ? 'live' : 'demo'] === 'focused' ? companions.slice(0, 2) : companions;
     get('live-pagination').hidden = numPages === 1;
@@ -2120,6 +2196,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   }
 
   function setState(next) {
+    const changed = state !== next;
     state = next;
     const [label, baseMessage] = states[next];
     const message = lastObservation && (next === 'stale' || next === 'disconnected')
@@ -2128,6 +2205,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     connection.dataset.state = next;
     get('live-notice').textContent = message;
     get('live-notice').hidden = !message;
+    if (changed && !lastObservation) renderChats();
+    if (changed && inspecting && selectedChat) renderCrossChatNote(crossChatMessages.some(isSelectedChatMessage));
     renderWallMotion();
     syncRecentTurns(next === 'connected');
   }
@@ -2174,9 +2253,18 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     }
     messageSession = data.messageSession;
     const animate = state === 'connected' && sameSession;
-    const messages = takeNewMessages(data.messages, observed, animate);
-    const receipts = takeCrossChatReceipts(data.crossChatMessages, data.chats, observed, animate);
+    const before = liveEvidence;
+    liveEvidence = {
+      activity: evidenceStatus(data.evidence?.activity),
+      messages: messageEvidence(data.evidence?.messages, data.messages),
+      crossChatMessages: messageEvidence(data.evidence?.crossChatMessages, data.crossChatMessages),
+    };
+    const messages = takeNewMessages(data.messages, observed,
+      animate && continuousEvidence(before.messages, liveEvidence.messages));
+    const receipts = takeCrossChatReceipts(data.crossChatMessages, data.chats, observed,
+      animate && continuousEvidence(before.crossChatMessages, liveEvidence.crossChatMessages));
     lastObservation = observed;
+    renderLiveEvidence();
     get('live-receipt').textContent = 'Observed ' + showTime(observed);
     get('live-scope').textContent = data.scope;
     get('live-scope').hidden = !data.scope;
@@ -2427,6 +2515,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     folds = new Map();
     seenMessages.clear();
     seenCrossChatReceipts.clear();
+    liveEvidence = {};
     crossChatMessages = [];
     clearCrossChatLights();
     messageSession = undefined;
@@ -2438,6 +2527,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('demo-view').setAttribute('aria-pressed', !live);
     get('wall-title').textContent = live ? 'Live chat wall' : 'Demo chat wall';
     get('live-receipt').textContent = live ? '' : 'Synthetic chats and messages';
+    renderLiveEvidence();
     get('live-scope').textContent = '';
     get('live-scope').hidden = true;
     get('demo-timeline').hidden = live;

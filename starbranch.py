@@ -50,6 +50,9 @@ SLEEP_CACHE_LIMIT = CHAT_LIMIT * NODE_LIMIT
 MAX_SLEEP_MS = 43_200_000
 RESUME_HEADER_BYTES = 64 * 1024
 RESUME_SCAN_BYTES = 512 * 1024
+RESUME_RECORD_BYTES = 2 * 1024 * 1024
+# Both discovery paths and the displayed nodes can need a continuation cursor.
+RESUME_CACHE_LIMIT = SLEEP_CACHE_LIMIT + (2 * SEED_LIMIT + CHAT_LIMIT) * (DEPTH_LIMIT + 1)
 RESUME_PENDING_LIMIT = ITEM_LIMIT
 INDEX = Path(__file__).with_name("index.html")
 
@@ -159,17 +162,36 @@ CROSS_CHAT_VERSION_SQL = """
            (SELECT updated_at_ordinal FROM thread_items INDEXED BY idx_thread_items_updated_page
             WHERE thread_id = :thread ORDER BY updated_at_ordinal DESC LIMIT 1)
 """
-CROSS_CHAT_PAGE_SQL = """
-    SELECT items.item_id, page.created_at_ms, page.item_type, items.item_json
+CROSS_CHAT_SATURATED_SQL = """
+    SELECT 1 FROM thread_items INDEXED BY idx_thread_items_page
+    WHERE thread_id = :thread ORDER BY rollout_ordinal DESC LIMIT 1 OFFSET :limit
+"""
+# Recent SQLite can get a column's byte length without reading oversized text.
+CROSS_CHAT_ITEM_LENGTH = ("octet_length(items.item_json)" if sqlite3.sqlite_version_info >= (3, 43, 0)
+                          else "length(CAST(items.item_json AS BLOB))")
+CROSS_CHAT_PAGE_SQL = f"""
+    SELECT items.item_id, page.created_at_ms, page.item_type,
+           CASE WHEN {CROSS_CHAT_ITEM_LENGTH} <= :item_bytes THEN
+               CASE
+                   WHEN instr(items.item_json, '"send_message_to_thread"') > 0 THEN items.item_json
+                   WHEN NOT json_valid(items.item_json) THEN NULL
+                   WHEN page.item_type = 'mcpToolCall'
+                        AND json_extract(items.item_json, '$.server') = 'codex_app'
+                        AND json_extract(items.item_json, '$.tool') = 'send_message_to_thread' THEN items.item_json
+                   WHEN page.item_type = 'functionCallOutput'
+                        AND json_extract(items.item_json, '$.namespace') = 'codex_app'
+                        AND json_extract(items.item_json, '$.name') = 'send_message_to_thread' THEN items.item_json
+                   ELSE ''
+               END
+           END
     FROM (
         SELECT rowid AS record, created_at_ms, item_type
         FROM thread_items INDEXED BY idx_thread_items_page
         WHERE thread_id = :thread ORDER BY rollout_ordinal DESC LIMIT :limit
     ) AS page
     CROSS JOIN thread_items AS items ON items.rowid = page.record
-    WHERE page.created_at_ms >= :cutoff AND page.item_type IN ('mcpToolCall', 'functionCallOutput')
-      AND instr(substr(items.item_json, 1, 512), '"send_message_to_thread"') > 0
-      AND length(CAST(items.item_json AS BLOB)) <= :item_bytes
+    WHERE (typeof(page.created_at_ms) <> 'integer' OR page.created_at_ms >= :cutoff)
+      AND page.item_type IN ('mcpToolCall', 'functionCallOutput')
 """
 THREAD_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 SPLIT_ROLLOUT = re.compile(
@@ -180,21 +202,15 @@ CROSS_CHAT_RECEIPT_HEADER = re.compile(
     r"<codex_delegation>\n  <source_thread_id>(" + THREAD_UUID + r")</source_thread_id>\n  <input>"
 )
 CROSS_CHAT_RECEIPT_END = "</input>\n</codex_delegation>"
-DELIVERY_MARKER = b'"type":"inter_agent_communication_metadata"'
-MESSAGE_HEADER = b'[{"type":"input_text","text":"Message Type: MESSAGE\\n'
-ASSIGNMENT_HEADER = b'[{"type":"input_text","text":"Message Type: NEW_TASK\\n'
-CONTENT_FIELD = b',"content":'
-PROVENANCE_FIELD = b',"internal_chat_message_metadata_passthrough":'
-TURN_START_HEADER = re.compile(
-    rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),'
-    rb'"type":"event_msg","payload":\{"type":"task_started"[,}]'
-)
-TURN_CONTEXT_HEADER = re.compile(
-    rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),'
-    rb'"type":"turn_context","payload":\{"turn_id":'
+DELIVERY_MARKER = "inter_agent_communication_metadata"
+MESSAGE_HEADER = "Message Type: MESSAGE\n"
+ASSIGNMENT_HEADER = "Message Type: NEW_TASK\n"
+ROLLOUT_RECORD_HEADER = re.compile(
+    rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),"type":"([a-z_]{1,64})"[,}]'
 )
 TURN_END_EVENTS = {"task_complete": "completed", "task_completed": "completed",
                    "task_failed": "failed", "turn_aborted": "interrupted"}
+TURN_ACTIVITY_MARKER = re.compile(rb'"(?:task_started|task_complete|task_completed|task_failed|turn_aborted|turn_context)"')
 LOG_ACTIVITY_ITEMS = {"AgentMessage", "Reasoning", "CommandExecution", "McpToolCall",
                       "CollabAgentToolCall", "FileChange", "WebSearch", "ImageView"}
 LOG_ACTIVITY_RESPONSES = {"function_call", "function_call_output", "custom_tool_call",
@@ -215,6 +231,15 @@ def activity_query(history):
     return None
 
 
+def has_turn_source(turn):
+    return turn is not None and "rollout_byte_offset" in turn.keys()
+
+
+def missing_schema(exc):
+    return isinstance(exc, sqlite3.OperationalError) and str(exc).startswith(
+        ("no such column:", "no such table:", "no such index:"))
+
+
 def recent_turns(history, thread, limit):
     try:
         return history.execute(TURN_SOURCE_SQL, (thread, limit)).fetchall()
@@ -224,7 +249,7 @@ def recent_turns(history, thread, limit):
         return history.execute(TURN_SQL, (thread, limit)).fetchall()
 
 
-def turn_activity(history, thread, turn, archived, now, query, *, current=True, request=None):
+def turn_activity(history, thread, turn, archived, now, query, *, current=True, request=None, local_ms=0):
     if not turn:
         return "unknown", 0, None
     status = turn["status"]
@@ -238,16 +263,16 @@ def turn_activity(history, thread, turn, archived, now, query, *, current=True, 
         return status, start_ms, None
     if status != "inProgress":
         return "unknown", 0, None
-    if archived or completed is not None or not start_ms:
+    if not current or archived or completed is not None or not start_ms:
         return "unconfirmed", start_ms, None
-    last_ms = start_ms
+    last_ms = max(start_ms, local_ms)
     now_ms = now * 1000
     activity_order = wake_ms = None
     if query:
         params = {"thread": thread, "turn": turn["turn_id"], "limit": ITEM_LIMIT,
                   "turn_start": start_ms, "now": now_ms}
         activity = history.execute(query, params).fetchone()
-        last_ms = activity[0] or start_ms
+        last_ms = max(last_ms, activity[0] or start_ms)
         if current and query == SLEEP_ACTIVITY_SQL:
             _, activity_order, sleep_start, sleep_end, sleep_id, sleep_item = activity
             if (type(sleep_start) is int and type(sleep_end) is int
@@ -311,45 +336,65 @@ class CrossChatObservation(NamedTuple):
     conflicted: bool = False
 
 
+class CrossChatGap(NamedTuple):
+    received: bool
+    sender: str | None
+    recipient: str | None
+    at_ms: int | None
+
+
 def cross_chat_item(thread, row, key):
     item_id, at_ms, item_type, item_json = row
-    if (not isinstance(item_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", item_id)
-            or type(at_ms) is not int or at_ms <= 0):
-        return None
+    received = item_type == "functionCallOutput"
+    sender, recipient = (None, thread) if received else (thread, None)
+    stamp = at_ms if type(at_ms) is int and at_ms > 0 else None
+    if item_json is None:
+        return None, CrossChatGap(received, sender, recipient, stamp)
     try:
         item = json.loads(item_json)
-        if item["type"] != item_type or item["id"] != item_id:
-            return None
-        received = item_type == "functionCallOutput"
+    except (TypeError, ValueError, RecursionError):
+        return None, CrossChatGap(received, sender, recipient, stamp)
+    if not isinstance(item, dict):
+        return None, None
+    owner, operation = ("namespace", "name") if received else ("server", "tool")
+    if item.get(owner) != "codex_app" or item.get(operation) != "send_message_to_thread":
+        return None, None
+    try:
         if received:
-            if (item["namespace"] != "codex_app" or item["name"] != "send_message_to_thread"
-                    or not re.fullmatch("fco_" + THREAD_UUID, item_id)):
-                return None
             output = item["output"]
             envelope = CROSS_CHAT_RECEIPT_HEADER.match(output)
-            if envelope is None or not output.endswith(CROSS_CHAT_RECEIPT_END):
-                return None
-            sender, recipient = envelope[1], thread
+            if envelope is not None:
+                sender = envelope[1]
+            if envelope is None or not output.endswith(CROSS_CHAT_RECEIPT_END) or not re.fullmatch(
+                    "fco_" + THREAD_UUID, item_id):
+                raise ValueError("Unverified native receipt")
             body = output[envelope.end():-len(CROSS_CHAT_RECEIPT_END)]
         else:
-            if (item["server"] != "codex_app" or item["tool"] != "send_message_to_thread"
-                    or item["status"] != "completed" or item["error"] is not None):
-                return None
-            sender, recipient = thread, item["arguments"]["threadId"]
+            if item.get("error") is not None or item.get("status") in ("inProgress", "failed", "cancelled"):
+                return None, None
+            target = item["arguments"]["threadId"]
+            if isinstance(target, str) and re.fullmatch(THREAD_UUID, target):
+                recipient = target
             result = item["result"]
+            if result.get("isError") is True:
+                return None, None
             [ack] = result["content"]
-            if (result.get("isError") or ack["type"] != "text"
-                    or json.loads(ack["text"]) != {"threadId": recipient}
-                    or not re.fullmatch(THREAD_UUID, recipient)):
-                return None
+            if (item["status"] != "completed" or item["error"] is not None or result.get("isError")
+                    or recipient is None or ack["type"] != "text"
+                    or json.loads(ack["text"]) != {"threadId": recipient}):
+                raise ValueError("Unverified native send")
             body = item["arguments"]["prompt"]
+        if (item["type"] != item_type or item["id"] != item_id or stamp is None or not isinstance(item_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", item_id) or not isinstance(body, str)):
+            raise ValueError("Unverified native message")
         if sender != recipient and isinstance(body, str):
             # Retain only an opaque, process-local comparison token. Native
             # send and receipt IDs are distinct, and content by itself is not an ID.
             fingerprint = hmac.digest(key, body.encode(), "sha256")
-            return CrossChatItem(item_id, sender, recipient, fingerprint, at_ms, received)
+            return CrossChatItem(item_id, sender, recipient, fingerprint, stamp, received), None
+        return None, None
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
-        return None
+        return None, CrossChatGap(received, sender, recipient, stamp)
 
 
 def pair_cross_chat_items(sends, receipts):
@@ -372,17 +417,10 @@ def pair_cross_chat_items(sends, receipts):
             yield receipt, send
 
 
-def delivery(line, ordinal, header=MESSAGE_HEADER, turn_id=None):
-    # The current compact rollout format places the native envelope ahead of
-    # the body. Decode only the envelope and provenance, never the body.
-    content_start = line.find(CONTENT_FIELD, 0, 2048 + len(CONTENT_FIELD))
-    if content_start == -1 or not line.startswith(header, content_start + len(CONTENT_FIELD)):
-        return None
-    provenance_start = line.rfind(PROVENANCE_FIELD, max(0, len(line) - 4096))
-    if provenance_start <= content_start or line[provenance_start - 1:provenance_start] != b"]":
-        return None
+def delivery(row, ordinal, header=MESSAGE_HEADER, turn_id=None):
+    # Read the typed envelope and its adjacent provenance locally. Keep only
+    # the route, timestamp and native event ID, regardless of JSON field order.
     try:
-        row = json.loads(line[:content_start] + line[provenance_start:])
         item = row["payload"]
         metadata = row["metadata"]
         if (row["type"] != "response_item" or type(row["ordinal"]) is not int or row["ordinal"] != ordinal + 1
@@ -392,9 +430,13 @@ def delivery(line, ordinal, header=MESSAGE_HEADER, turn_id=None):
         passthrough = item["internal_chat_message_metadata_passthrough"]
         if turn_id is not None and passthrough["turn_id"] != turn_id:
             return None
+        content = item["content"]
+        if (not isinstance(content, list) or not content or content[0]["type"] != "input_text"
+                or not content[0]["text"].startswith(header)):
+            return None
         provenance = passthrough["content_item_metadata"]
-        if not provenance or any(part["provenance"] != {"type": "tool", "namespace": "collaboration"}
-                                 for part in provenance):
+        if (not isinstance(provenance, list) or len(provenance) != len(content)
+                or any(part["provenance"] != {"type": "tool", "namespace": "collaboration"} for part in provenance)):
             return None
         event_id, author, recipient = item["id"], item["author"], item["recipient"]
         if (not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", event_id)
@@ -409,64 +451,104 @@ def delivery(line, ordinal, header=MESSAGE_HEADER, turn_id=None):
 
 
 def rollout_deliveries(data, truncated):
+    complete = data.endswith(b"\n")
     if truncated:
         data = data.partition(b"\n")[2]
+    events = []
     ordinal = None
+    previous = None
+    checked = False
     for line in data.split(b"\n")[:-1]:
-        if ordinal is not None:
-            event = delivery(line, ordinal)
-            if event is not None:
-                yield event
-            ordinal = None
-        # The adjacent native marker establishes receipt. A send request,
-        # inherited item, task start, or agent completion is insufficient.
-        if len(line) <= 512 and DELIVERY_MARKER in line:
-            try:
-                marker = json.loads(line)
-                if (marker["type"] == "inter_agent_communication_metadata"
-                        and marker["payload"]["trigger_turn"] is False and type(marker["ordinal"]) is int):
-                    ordinal = marker["ordinal"]
-            except (KeyError, TypeError, ValueError, RecursionError):
+        header = ROLLOUT_RECORD_HEADER.match(line)
+        try:
+            row = None
+            if (checked and ordinal is None and header is not None
+                    and header[2] != b"inter_agent_communication_metadata" and line.endswith(b"}")):
+                sequence = int(header[1])
+            else:
+                row = json.loads(line)
+                sequence = row["ordinal"]
+                if not isinstance(row["type"], str) or type(sequence) is not int or sequence < 0 or "payload" not in row:
+                    raise ValueError("Unverified rollout record")
+                checked = True
+            if previous is not None and sequence != previous + 1:
+                complete = False
+            previous = sequence
+            if row is None:
                 continue
+            if ordinal is not None:
+                event = delivery(row, ordinal)
+                if event is None:
+                    complete = False
+                else:
+                    events.append(event)
+            ordinal = None
+            # A send request or a turn start doesn't establish delivery.
+            if row["type"] == DELIVERY_MARKER:
+                trigger = row["payload"]["trigger_turn"]
+                if len(line) > 512 or type(trigger) is not bool:
+                    complete = False
+                elif not trigger:
+                    ordinal = sequence
+        except (KeyError, TypeError, ValueError, RecursionError):
+            ordinal = None
+            complete = False
+    return tuple(events), checked and complete and ordinal is None
 
 
-def parent_assignment(stream, turn, author, recipient):
-    # Seek to the indexed turn start. Accept only the observed native sequence
-    # and its exact turn IDs. Decode the envelope and provenance without the body.
+def read_record(stream, limit):
+    line = stream.readline(limit)
+    if not line.endswith(b"\n"):
+        raise ValueError("Incomplete rollout record")
+    return json.loads(line)
+
+
+def read_turn_start(stream, turn):
     ordinal, offset = turn["rollout_ordinal"], turn["rollout_byte_offset"]
     if type(offset) is not int or offset < 0 or type(ordinal) is not int or ordinal < 0:
         return False
     try:
         stream.seek(offset)
-        start = stream.readline(2048)
-        start_header = TURN_START_HEADER.match(start)
-        turn_id = turn["turn_id"]
-        if not start.endswith(b"\n") or start_header is None or int(start_header[1]) != ordinal:
-            return False
-        started = json.loads(start)
-        if (started["type"] != "event_msg" or started["payload"]["type"] != "task_started"
-                or started["ordinal"] != ordinal or started["payload"]["turn_id"] != turn_id):
-            return False
-        context = stream.readline(65536)
-        context_header = TURN_CONTEXT_HEADER.match(context)
-        if (not context.endswith(b"\n") or context_header is None or int(context_header[1]) != ordinal + 1
-                or not context.startswith(json.dumps(turn_id).encode() + b",", context_header.end())):
-            return False
-        marker_line = stream.readline(512)
-        if not marker_line.endswith(b"\n") or DELIVERY_MARKER not in marker_line:
-            return False
-        marker = json.loads(marker_line)
-        if (marker["type"] != "inter_agent_communication_metadata" or type(marker["ordinal"]) is not int
-                or marker["ordinal"] != ordinal + 2 or marker["payload"]["trigger_turn"] is not True
-                or len(marker["payload"]) != 1):
-            return False
-        message = stream.readline(MESSAGE_TAIL_BYTES)
-        if not message.endswith(b"\n"):
-            return False
-        event = delivery(message, ordinal + 2, ASSIGNMENT_HEADER, turn_id)
-        return event is not None and (event[1], event[2]) == (author, recipient)
-    except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        started = read_record(stream, 2048)
+        return (started["type"] == "event_msg" and type(started["ordinal"]) is int
+                and started["ordinal"] == ordinal and started["payload"]["type"] == "task_started"
+                and started["payload"]["turn_id"] == turn["turn_id"])
+    except (KeyError, TypeError, ValueError, RecursionError):
         return False
+
+
+def parent_assignment(stream, turn, author, recipient):
+    # Accept only the observed native sequence and its exact turn IDs.
+    try:
+        if not read_turn_start(stream, turn):
+            return None
+        ordinal = turn["rollout_ordinal"]
+        turn_id = turn["turn_id"]
+        context = read_record(stream, 65536)
+        if (context["type"] != "turn_context" or type(context["ordinal"]) is not int
+                or context["ordinal"] != ordinal + 1 or context["payload"]["turn_id"] != turn_id):
+            return None
+        marker_line = stream.readline(512)
+        if not marker_line.endswith(b"\n"):
+            next_record = ROLLOUT_RECORD_HEADER.match(marker_line)
+            if (next_record is not None and int(next_record[1]) == ordinal + 2
+                    and next_record[2] != b"inter_agent_communication_metadata"):
+                return False
+            return None
+        marker = json.loads(marker_line)
+        if type(marker["ordinal"]) is not int or marker["ordinal"] != ordinal + 2:
+            return None
+        if marker["type"] != DELIVERY_MARKER:
+            return False
+        if marker["payload"]["trigger_turn"] is False:
+            return False
+        if marker["payload"]["trigger_turn"] is not True or len(marker["payload"]) != 1:
+            return None
+        message = read_record(stream, MESSAGE_TAIL_BYTES)
+        event = delivery(message, ordinal + 2, ASSIGNMENT_HEADER, turn_id)
+        return None if event is None else (event[1], event[2]) == (author, recipient)
+    except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return None
 
 
 class SleepRequest(NamedTuple):
@@ -538,19 +620,14 @@ class NativeSleep:
             self.request = self.request._replace(superseded=True)
 
 
-def sleep_request(stream, size, turn):
-    """Find the latest native clock request on the indexed turn."""
+def ordinary_tail(stream, size, turn):
+    """Read bounded native sleep and contradictory turn evidence."""
     offset, ordinal = turn["rollout_byte_offset"], turn["rollout_ordinal"]
     if (type(offset) is not int or not 0 <= offset < size or type(ordinal) is not int or ordinal < 0):
-        return None
+        raise ValueError("Missing rollout turn start")
     turn_id = turn["turn_id"]
-    stream.seek(offset)
-    line = stream.readline(2048)
-    start = TURN_START_HEADER.match(line)
-    if not line.endswith(b"\n") or start is None or int(start[1]) != ordinal:
-        return None
-    if json.loads(line)["payload"]["turn_id"] != turn_id:
-        return None
+    if not read_turn_start(stream, turn):
+        raise ValueError("Unverified rollout turn start")
 
     # Large turns can still provide an exact-turn request within the tail.
     # The call itself must name the indexed turn, and every subsequent record
@@ -563,34 +640,49 @@ def sleep_request(stream, size, turn):
         aligned = stream.read(1) == b"\n"
         previous = None
     records = stream.read(size - tail)
-    if (len(records) != size - tail or not records.endswith(b"\n")
-            or b'"namespace":"clock"' not in records or b'"name":"sleep"' not in records):
-        return None
+    if len(records) != size - tail or records and not records.endswith(b"\n"):
+        raise ValueError("Incomplete rollout tail")
     if not aligned:
         records = records.partition(b"\n")[2]
 
     sleep = NativeSleep()
+    track_sleep = b'"clock"' in records and b'"sleep"' in records
+    terminal = None
+    if not track_sleep and not TURN_ACTIVITY_MARKER.search(records):
+        return None, None, False
     for line in records[:-1].split(b"\n"):
+        header = ROLLOUT_RECORD_HEADER.match(line)
+        if (not track_sleep and header is not None and header[2] != b"turn_context"
+                and not (header[2] == b"event_msg" and TURN_ACTIVITY_MARKER.search(line))):
+            sequence = int(header[1])
+            if sequence <= ordinal or previous is not None and sequence != previous + 1:
+                raise ValueError("Unverified rollout sequence")
+            previous = sequence
+            continue
         record = json.loads(line)
         sequence, record_type = record["ordinal"], record["type"]
         if (type(sequence) is not int or sequence <= ordinal
                 or (previous is not None and sequence != previous + 1)):
-            return None
+            raise ValueError("Unverified rollout sequence")
         previous = sequence
         payload = record.get("payload")
         if not isinstance(payload, dict):
             continue
         kind = payload.get("type")
         if record_type == "turn_context" and payload.get("turn_id") != turn_id:
-            return None
+            return None, None, True
         if record_type == "event_msg":
-            if kind == "task_started" or kind in TURN_END_EVENTS:
-                return None
-            if kind in ("item_started", "item_completed") and payload.get("turn_id") == turn_id:
+            if kind == "task_started":
+                return None, None, True
+            if kind in TURN_END_EVENTS:
+                if payload.get("turn_id") != turn_id or terminal is not None:
+                    return None, None, True
+                terminal = TURN_END_EVENTS[kind], native_timestamp_ms(record)
+            if track_sleep and kind in ("item_started", "item_completed") and payload.get("turn_id") == turn_id:
                 sleep.event(kind, payload.get("item"))
-        elif record_type == "response_item":
+        elif track_sleep and record_type == "response_item":
             sleep.response(record, payload, turn_id)
-    return sleep.request
+    return sleep.request, terminal, False
 
 
 def native_timestamp_ms(record):
@@ -616,26 +708,67 @@ class ResumedRollout:
         self.raw = raw
         self.base_ordinal = self.ordinal = ordinal
         self.base_offset = base_offset
-        self.offset = offset
+        self.origin = self.offset = self.read_offset = offset
+        self.anchor = None
+        self.checkpoint = None
         self.earliest_ms = native_timestamp_ms(header)
         self.turn = None
         self.has_context = False
         self.last_ms = 0
         self.sleep = NativeSleep()
 
-    def advance(self, data):
-        boundary = data.rfind(b"\n")
-        if boundary < 0:
-            return
-        for line in data[:boundary].split(b"\n"):
-            record = json.loads(line)
-            ordinal, kind, payload = record["ordinal"], record["type"], record["payload"]
-            if type(ordinal) is not int or ordinal != self.ordinal + 1 or kind == "session_meta":
-                raise ValueError("Unexpected rollout sequence")
-            self.ordinal = ordinal
-            if isinstance(payload, dict):
-                self.observe(record, kind, payload)
-            self.offset += len(line) + 1
+    def advance(self, stream, data):
+        chunk_offset = self.read_offset
+        start = 0
+        while start < len(data):
+            boundary = data.find(b"\n", start)
+            end = boundary if boundary >= 0 else len(data)
+            size = chunk_offset + end - self.offset
+            if size > RESUME_RECORD_BYTES:
+                raise ValueError("Oversized rollout record")
+            if boundary < 0:
+                break
+            if self.offset < chunk_offset:
+                # Save only the cursor between refreshes. Once the newline is
+                # known, reread that one bounded record in full.
+                stream.seek(self.offset)
+                line = stream.read(size)
+                if len(line) != size:
+                    raise ValueError("Incomplete rollout record")
+            else:
+                line = data[start:end]
+            self.finish_record(line)
+            start = end + 1
+        self.read_offset += len(data)
+        if data:
+            self.save_checkpoint(data)
+
+    def save_checkpoint(self, data):
+        tail = data[-128:]
+        self.checkpoint = len(tail), hashlib.blake2s(tail).digest()
+
+    def prefix_matches(self, stream):
+        length, expected = self.checkpoint
+        stream.seek(self.read_offset - length)
+        return hashlib.blake2s(stream.read(length)).digest() == expected
+
+    def finish_record(self, line):
+        record = json.loads(line)
+        ordinal, kind, payload = record["ordinal"], record["type"], record["payload"]
+        if (type(ordinal) is not int or ordinal != self.ordinal + 1 or not isinstance(kind, str)
+                or kind == "session_meta"):
+            raise ValueError("Unexpected rollout sequence")
+        if kind in ("event_msg", "turn_context", "response_item", DELIVERY_MARKER) and not isinstance(payload, dict):
+            raise ValueError("Unverified rollout payload")
+        self.ordinal = ordinal
+        if isinstance(payload, dict):
+            self.observe(record, kind, payload)
+        self.offset += len(line) + 1
+
+    def start_at_indexed_turn(self, turn):
+        self.origin = self.offset = self.read_offset = turn["rollout_byte_offset"]
+        self.ordinal = turn["rollout_ordinal"] - 1
+        self.anchor = turn["turn_id"], turn["rollout_ordinal"], turn["rollout_byte_offset"]
 
     def observe(self, record, kind, payload):
         subtype = payload.get("type")
@@ -695,8 +828,43 @@ class ResumedRollout:
         return self.turn.copy(), self.last_ms, self.sleep.request, (self.base_ordinal, self.base_offset)
 
 
+def read_resumed_header(stream, raw):
+    header = stream.readline(RESUME_HEADER_BYTES)
+    if not header.endswith(b"\n"):
+        raise ValueError("Incomplete rollout header")
+    scan = ResumedRollout(raw, json.loads(header), stream.tell())
+    scan.save_checkpoint(header)
+    return scan
+
+
+def indexed_base(history, raw, base):
+    return history.execute(
+        "SELECT 1 FROM thread_turns WHERE thread_id = ? AND rollout_ordinal = ?"
+        " AND rollout_byte_offset = ? LIMIT 1", (raw, *base)).fetchone() is not None
+
+
+def verify_split(stream, history, raw, indexed_turns, minimum_offset=0):
+    scan = read_resumed_header(stream, raw)
+    if scan.offset >= minimum_offset and indexed_base(history, raw, (scan.base_ordinal, scan.base_offset)):
+        return scan, None
+    for turn in indexed_turns:
+        if (has_turn_source(turn) and type(turn["rollout_byte_offset"]) is int
+                and turn["rollout_byte_offset"] >= minimum_offset and split_turn_start(stream, scan, turn)):
+            return scan, turn
+    raise ValueError("Unanchored rollout continuation")
+
+
+def split_turn_start(stream, scan, turn):
+    return (has_turn_source(turn) and type(turn["rollout_ordinal"]) is int
+            and turn["rollout_ordinal"] > scan.base_ordinal and read_turn_start(stream, turn))
+
+
 def sleep_file_version(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def evidence_level(checked, missing):
+    return "available" if not missing else "partial" if checked else "unavailable"
 
 
 def local_path(value):
@@ -704,6 +872,10 @@ def local_path(value):
     if value.startswith("\\\\?\\") and re.match(r"[A-Za-z]:\\", value[4:]):
         value = value[4:]
     return Path(value)
+
+
+def is_split_rollout(rollout):
+    return isinstance(rollout, str) and SPLIT_ROLLOUT.fullmatch(local_path(rollout).name) is not None
 
 
 def label(value, limit=80):
@@ -761,6 +933,7 @@ class Snapshot:
         self.message_sources = {}
         self.cross_chat_sources = {}
         self.cross_chat_observations = {}
+        self.cross_chat_conflicts = {}
         self.cross_chat_pair_receipts = {}
         self.cross_chat_ambiguous_receipts = set()
         self.cross_chat_retention_floor = 0
@@ -789,7 +962,8 @@ class Snapshot:
                 result = self.collect(state, history, now, turn_nodes)
             self.cache = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode()
             self.turn_nodes = turn_nodes
-            self.cached_at = tick
+            # A slow successful refresh is still fresh when it becomes visible.
+            self.cached_at = time.monotonic()
             return self.cache
         except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
             self.cache = None
@@ -821,9 +995,7 @@ class Snapshot:
         except (OSError, ValueError, RuntimeError):
             return None
 
-    def resumed_turn(self, raw, rollout):
-        if not isinstance(rollout, str) or SPLIT_ROLLOUT.fullmatch(local_path(rollout).name) is None:
-            return None
+    def resumed_turn(self, raw, rollout, indexed=None):
         try:
             sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
             source = self.rollout_file(sessions, raw, rollout, split=True)
@@ -831,13 +1003,15 @@ class Snapshot:
                 return None
             path, info = source
             version = sleep_file_version(info)
+            anchor = (indexed["turn_id"], indexed["rollout_ordinal"], indexed["rollout_byte_offset"]) \
+                if has_turn_source(indexed) else None
             with self.resume_lock:
                 cached = self.resume_sources.get(raw)
                 scan = None
-                if cached is not None and cached[0] == path:
-                    _, previous, scan, stalled = cached
+                if cached is not None and cached[0] == path and cached[3] == anchor:
+                    _, previous, scan, _ = cached
                     self.resume_sources.move_to_end(raw)
-                    if previous == version and (scan is None or stalled or scan.offset == info.st_size):
+                    if previous == version and (scan is None or scan.read_offset == info.st_size):
                         return scan.candidate(info.st_size) if scan is not None else None
                     # Codex appends to the open rollout. A replacement, shrink,
                     # or edit without growth requires revalidating from its header.
@@ -848,28 +1022,24 @@ class Snapshot:
                     if sleep_file_version(os.fstat(stream.fileno())) != version:
                         return None
                     try:
-                        if scan is None:
-                            header = stream.readline(RESUME_HEADER_BYTES)
-                            if not header.endswith(b"\n"):
-                                raise ValueError("Incomplete rollout header")
-                            scan = ResumedRollout(raw, json.loads(header), stream.tell())
-                        stream.seek(scan.offset)
-                        data = stream.read(min(info.st_size - scan.offset, RESUME_SCAN_BYTES))
+                        # A rewrite can grow in place, too. Detect changes to
+                        # the bytes at the last scan boundary before reusing it.
+                        if scan is None or not scan.prefix_matches(stream):
+                            stream.seek(0)
+                            scan = read_resumed_header(stream, raw)
+                            if split_turn_start(stream, scan, indexed):
+                                scan.start_at_indexed_turn(indexed)
+                        stream.seek(scan.read_offset)
+                        data = stream.read(min(info.st_size - scan.read_offset, RESUME_SCAN_BYTES))
+                        scan.advance(stream, data)
                     except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
                         scan = None
                     if sleep_file_version(os.fstat(stream.fileno())) != version:
+                        self.resume_sources.pop(raw, None)
                         return None
-                stalled = False
-                if scan is not None:
-                    try:
-                        offset = scan.offset
-                        scan.advance(data)
-                        stalled = scan.offset == offset
-                    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
-                        scan = None
-                self.resume_sources[raw] = path, version, scan, stalled
+                self.resume_sources[raw] = path, version, scan, anchor
                 self.resume_sources.move_to_end(raw)
-                if len(self.resume_sources) > SLEEP_CACHE_LIMIT:
+                if len(self.resume_sources) > RESUME_CACHE_LIMIT:
                     self.resume_sources.popitem(last=False)
                 return scan.candidate(info.st_size) if scan is not None else None
         except (OSError, ValueError, RuntimeError):
@@ -877,11 +1047,25 @@ class Snapshot:
 
     def current_turn(self, state, history, raw, turn, archived, now, query):
         request = None
-        if not archived and turn is not None and "rollout_byte_offset" in turn.keys():
-            row = state.execute("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0", (raw,)).fetchone()
+        local_ms = 0
+        checked = None
+        split = False
+        conflict = False
+        if not archived and turn is not None:
+            open_turn = turn["status"] == "inProgress" and turn["completed_at"] is None
+            try:
+                row = state.execute("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0", (raw,)).fetchone()
+            except sqlite3.OperationalError as exc:
+                if not missing_schema(exc):
+                    raise
+                row = None
+                checked = False
             if row is not None:
                 rollout = row["rollout_path"]
-                resumed = self.resumed_turn(raw, rollout)
+                split = is_split_rollout(rollout)
+                if split or open_turn:
+                    checked = False
+                resumed = self.resumed_turn(raw, rollout, turn) if split and has_turn_source(turn) else None
                 if resumed is not None:
                     native, stamp, local_request, base = resumed
                     same_turn = native["turn_id"] == turn["turn_id"]
@@ -890,37 +1074,50 @@ class Snapshot:
                     # Once the indexed turn is in this file, its exact start
                     # tuple can also establish continuity with the projection.
                     anchored = (projected_source == base or same_turn and projected_source == native_source
-                        or history.execute(
-                            "SELECT 1 FROM thread_turns WHERE thread_id = ? AND rollout_ordinal = ?"
-                            " AND rollout_byte_offset = ? LIMIT 1", (raw, *base)).fetchone())
+                                or indexed_base(history, raw, base))
                     started_ms, now_ms = native["started_at"] * 1000, now * 1000
                     if anchored and started_ms <= stamp <= now_ms:
                         if same_turn:
-                            if native["completed_at"] is None:
+                            checked = True
+                            if open_turn and native["completed_at"] is None:
                                 request = local_request
-                            elif turn["status"] == "inProgress" and turn["completed_at"] is None:
+                                local_ms = stamp
+                            elif open_turn:
                                 visible = dict(turn, status=native["status"], completed_at=native["completed_at"])
-                                return visible, visible["status"], stamp, None
+                                return visible, visible["status"], stamp, None, True
                         elif (type(turn["rollout_ordinal"]) is int and native_source[0] > turn["rollout_ordinal"]
                               and all(value is None or type(value) is int and 0 < value * 1000 <= started_ms
                                       for value in (turn["started_at"], turn["completed_at"]))
                               and not history.execute("SELECT 1 FROM thread_turns WHERE thread_id = ?"
                                   " AND turn_id = ? LIMIT 1", (raw, native["turn_id"])).fetchone()):
                             if native["completed_at"] is not None:
-                                return native, native["status"], stamp, None
+                                return native, native["status"], stamp, None, True
                             status, stamp, wake = open_turn_activity(started_ms, now_ms, stamp, local_request)
-                            return native, status, stamp, wake
-                elif turn["status"] == "inProgress" and turn["completed_at"] is None:
-                    request = self.turn_sleep(raw, rollout, turn)
-        status, stamp, wake = turn_activity(history, raw, turn, archived, now, query, request=request)
-        return turn, status, stamp, wake
+                            return native, status, stamp, wake, True
+                elif not split and open_turn and has_turn_source(turn):
+                    evidence, checked = self.ordinary_turn(raw, rollout, turn)
+                    if evidence is not None:
+                        request, terminal, conflict = evidence
+                        if terminal is not None:
+                            status, stamp = terminal
+                            started = turn["started_at"]
+                            if type(started) is int and 0 < started * 1000 <= stamp <= now * 1000:
+                                visible = dict(turn, status=status, completed_at=stamp // 1000)
+                                return visible, status, stamp, None, True
+                            conflict = True
+                        if conflict:
+                            checked = False
+        status, stamp, wake = turn_activity(history, raw, turn, archived, now, query, request=request, local_ms=local_ms)
+        if (conflict or split and checked is False) and status in ("running", "sleeping"):
+            status, wake = "unconfirmed", None
+        return turn, status, stamp, wake, checked
 
-    def turn_sleep(self, raw, rollout, turn):
+    def ordinary_turn(self, raw, rollout, turn):
         try:
             sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
             source = self.rollout_file(sessions, raw, rollout)
             if source is None:
-                return None
+                return None, False
             path, info = source
             version = sleep_file_version(info)
             key = (path, version, turn["turn_id"], turn["rollout_byte_offset"], turn["rollout_ordinal"])
@@ -931,43 +1128,87 @@ class Snapshot:
                     return cached[1]
                 with path.open("rb") as stream:
                     if sleep_file_version(os.fstat(stream.fileno())) != version:
-                        return None
+                        return None, False
                     try:
-                        request = sleep_request(stream, info.st_size, turn)
+                        result = ordinary_tail(stream, info.st_size, turn), True
                     except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
-                        request = None
+                        result = None, False
                     if sleep_file_version(os.fstat(stream.fileno())) != version:
-                        return None
-                self.sleep_sources[raw] = key, request
+                        return None, False
+                self.sleep_sources[raw] = key, result
                 self.sleep_sources.move_to_end(raw)
                 if len(self.sleep_sources) > SLEEP_CACHE_LIMIT:
                     self.sleep_sources.popitem(last=False)
-                return request
+                return result
         except (OSError, ValueError, RuntimeError):
-            return None
+            return None, False
 
-    def source_deliveries(self, sessions, raw, rollout, cached):
-        source = self.rollout_file(sessions, raw, rollout)
+    def verified_resume_boundary(self, history, raw, path, version):
+        with self.resume_lock:
+            cached = self.resume_sources.get(raw)
+            if cached is None or cached[:2] != (path, version):
+                return None
+            scan = cached[2]
+            if scan is None or scan.offset != version[2]:
+                return None
+            anchor, origin, base = scan.anchor, scan.origin, (scan.base_ordinal, scan.base_offset)
+        if anchor is None:
+            return origin if indexed_base(history, raw, base) else None
+        exists = history.execute(
+            "SELECT 1 FROM thread_turns WHERE thread_id = ? AND turn_id = ?"
+            " AND rollout_ordinal = ? AND rollout_byte_offset = ? LIMIT 1", (raw, *anchor)).fetchone()
+        return origin if exists else None
+
+    def source_deliveries(self, sessions, history, raw, rollout, cached):
+        split = is_split_rollout(rollout)
+        source = self.rollout_file(sessions, raw, rollout, split=split)
         if source is None:
             return None
         path, info = source
         try:
-            key = (path, info.st_size, info.st_mtime_ns)
-            if cached is not None and cached[0] == key:
-                return cached
+            version = sleep_file_version(info)
             offset = max(0, info.st_size - MESSAGE_TAIL_BYTES)
+            if not split and cached is not None and cached[0] == (path, version, offset):
+                return cached
             with path.open("rb") as stream:
-                stream.seek(offset)
-                data = stream.read(MESSAGE_TAIL_BYTES)
-            return key, tuple(rollout_deliveries(data, offset > 0))
-        except (OSError, ValueError, RuntimeError):
+                if sleep_file_version(os.fstat(stream.fileno())) != version:
+                    return None
+                scan = None
+                if split:
+                    boundary = self.verified_resume_boundary(history, raw, path, version)
+                    if boundary is None:
+                        indexed = list(reversed(recent_turns(history, raw, RECENT_TURN_LIMIT)))
+                        scan, anchor = verify_split(stream, history, raw, indexed, offset)
+                        if anchor is not None:
+                            scan.start_at_indexed_turn(anchor)
+                        boundary = scan.offset
+                    offset = max(offset, boundary)
+                key = path, version, offset
+                if cached is not None and cached[0] == key:
+                    return cached
+                stream.seek(max(0, offset - 1))
+                truncated = offset > 0 and stream.read(1) != b"\n"
+                data = stream.read(info.st_size - offset)
+                if scan is not None:
+                    scan.advance(stream, data)
+                if sleep_file_version(os.fstat(stream.fileno())) != version:
+                    return None
+            if len(data) != info.st_size - offset:
+                return None
+            events, complete = ((), True) if split and not data else rollout_deliveries(data, truncated)
+            return key, events, complete
+        except (KeyError, TypeError, OSError, ValueError, OverflowError, RuntimeError):
+            return None
+        except sqlite3.OperationalError as exc:
+            if not missing_schema(exc):
+                raise
             return None
 
-    def collect_messages(self, state, visible, now):
+    def collect_messages(self, state, history, visible, now):
         cutoff = now - MESSAGE_WINDOW_SECONDS
         if not visible:
             self.message_sources = {}
-            return []
+            return [], "available"
         placeholders = ",".join("?" for _ in visible)
         try:
             sources = state.execute(
@@ -975,13 +1216,14 @@ class Snapshot:
                 tuple(visible),
             ).fetchall()
         except sqlite3.OperationalError as exc:
-            if str(exc).startswith("no such column:"):
+            if missing_schema(exc):
                 self.message_sources = {}
-                return []
+                return [], "unavailable"
             raise
 
         paths = {}
         candidates = []
+        missing = False
         for row in sources:
             raw = row["id"]
             root, parent, activity_ms = visible[raw]
@@ -989,23 +1231,28 @@ class Snapshot:
             route = root, agent_path
             paths[route] = None if route in paths else raw
             recent_ms = max(activity_ms, row["updated_at_ms"] or 0)
-            if agent_path and row["rollout_path"] and recent_ms >= cutoff * 1000:
-                candidates.append((recent_ms, raw, agent_path, row["rollout_path"]))
+            if recent_ms >= cutoff * 1000:
+                if agent_path and isinstance(row["rollout_path"], str) and row["rollout_path"]:
+                    candidates.append((recent_ms, raw, agent_path, row["rollout_path"]))
+                else:
+                    missing = True
 
         self.message_sources, previous_sources = {}, self.message_sources
         if not candidates:
-            return []
+            return [], evidence_level(False, missing)
         try:
             sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
         except (OSError, RuntimeError):
-            return []
+            return [], "unavailable"
         messages = {}
         families = {}
         for _, raw, agent_path, rollout in sorted(candidates, reverse=True)[:MESSAGE_SOURCE_LIMIT]:
-            source = self.source_deliveries(sessions, raw, rollout, previous_sources.get(raw))
+            source = self.source_deliveries(sessions, history, raw, rollout, previous_sources.get(raw))
             if source is None:
+                missing = True
                 continue
             self.message_sources[raw] = source
+            missing |= not source[2]
             root, parent, _ = visible[raw]
             for event_id, author, recipient, stamp in source[1]:
                 if recipient != agent_path or not cutoff <= stamp <= now:
@@ -1030,7 +1277,8 @@ class Snapshot:
                 message_id = self.alias("message", raw + "\0" + event_id)
                 messages.setdefault(message_id, {"id": message_id, "from": self.alias("thread", sender),
                                                  "to": self.alias("thread", raw), "at": iso(stamp, "milliseconds")})
-        return sorted(messages.values(), key=lambda item: (item["at"], item["id"]))[-MESSAGE_LIMIT:]
+        events = sorted(messages.values(), key=lambda item: (item["at"], item["id"]))[-MESSAGE_LIMIT:]
+        return events, evidence_level(bool(self.message_sources), missing)
 
     def cross_chat_items(self, history, thread, cutoff, now_ms):
         version = tuple(history.execute(CROSS_CHAT_VERSION_SQL, {"thread": thread}).fetchone())
@@ -1041,23 +1289,45 @@ class Snapshot:
         # covers backfilled records below the current ordinal watermarks.
         params = {"thread": thread, "cutoff": cutoff, "limit": CROSS_CHAT_PAGE_LIMIT,
                   "item_bytes": CROSS_CHAT_ITEM_BYTES}
-        rows = history.execute(CROSS_CHAT_PAGE_SQL, params)
-        items = tuple(item for row in rows if (item := cross_chat_item(thread, row, self.key)) is not None)
-        return version, now_ms, items
+        items = []
+        gaps = []
+        if history.execute(CROSS_CHAT_SATURATED_SQL, params).fetchone() is not None:
+            # The omitted page can contain a matching send or receipt. Rollout
+            # order and projected event timestamps need not agree.
+            gaps.extend([CrossChatGap(False, thread, None, None), CrossChatGap(True, None, thread, None)])
+        for row in history.execute(CROSS_CHAT_PAGE_SQL, params):
+            if row[3] == "":
+                continue
+            item, gap = cross_chat_item(thread, row, self.key)
+            if item is not None:
+                items.append(item)
+            if gap is not None:
+                gaps.append(gap)
+        return version, now_ms, tuple(items), tuple(gaps)
 
     def retain_cross_chat_observations(self, cutoff, now_ms):
         floor = max(cutoff - 1, self.cross_chat_retention_floor)
         records = {native_id: record for native_id, record in self.cross_chat_observations.items()
                    if floor < record.item.at_ms}
+        self.cross_chat_conflicts = {route: span for route, span in self.cross_chat_conflicts.items()
+                                     if span[1] >= cutoff}
         prior_receipts = {(True, receipt.id): CrossChatObservation(receipt)
                           for receipt in self.cross_chat_pair_receipts.values()}
-        for _, _, items in self.cross_chat_sources.values():
+        for _, _, items, _ in self.cross_chat_sources.values():
             for item in items:
                 if not floor < item.at_ms <= now_ms:
                     continue
                 native_id = item.received, item.id
                 previous = records.get(native_id) or prior_receipts.get(native_id)
                 if previous is not None and (previous.conflicted or previous.item.comparison_key != item.comparison_key):
+                    for variant in (previous.item, item):
+                        if variant.at_ms < cutoff:
+                            continue
+                        route = variant.received, variant.sender, variant.recipient
+                        if route not in self.cross_chat_conflicts and len(self.cross_chat_conflicts) >= CROSS_CHAT_RETAIN_LIMIT:
+                            route = variant.received, None, None
+                        start, end = self.cross_chat_conflicts.get(route, (variant.at_ms, variant.at_ms))
+                        self.cross_chat_conflicts[route] = min(start, variant.at_ms), max(end, variant.at_ms)
                     latest = max(previous.item, item, key=lambda candidate: candidate.at_ms)
                     records[native_id] = CrossChatObservation(latest, conflicted=True)
                 elif previous is None or item.at_ms < previous.item.at_ms:
@@ -1090,13 +1360,31 @@ class Snapshot:
             self.cross_chat_sources = {root: self.cross_chat_items(history, root, candidate_cutoff, now_ms)
                                        for root in roots}
         except sqlite3.OperationalError as exc:
-            if not str(exc).startswith(("no such column:", "no such table:", "no such index:")):
+            if not missing_schema(exc):
                 raise
             self.cross_chat_sources = {}
-            return []
+            return [], "unavailable"
 
         self.retain_cross_chat_observations(candidate_cutoff, now_ms)
         records = self.cross_chat_observations
+        missing_sends = {}
+        missing_receipts = {}
+        for _, _, _, gaps in self.cross_chat_sources.values():
+            for gap in gaps:
+                route = gap.sender, gap.recipient
+                if gap.received:
+                    missing_receipts[route] = max(missing_receipts.get(route, 0), gap.at_ms or now_ms)
+                else:
+                    missing_sends[route] = min(missing_sends.get(route, now_ms), gap.at_ms or candidate_cutoff)
+        # An excluded, contradictory native ID can still explain another
+        # candidate. Retain the uncertainty of both variants across refreshes.
+        for (received, sender, recipient), (first, last) in self.cross_chat_conflicts.items():
+            route = sender, recipient
+            if received:
+                missing_receipts[route] = max(missing_receipts.get(route, 0), last)
+            else:
+                missing_sends[route] = min(missing_sends.get(route, now_ms), first)
+        retention_gap = self.cross_chat_retention_floor >= candidate_cutoff
         groups = defaultdict(lambda: ([], []))
         for record in records.values():
             if not record.conflicted and record.item.at_ms <= now_ms:
@@ -1119,6 +1407,15 @@ class Snapshot:
                 if send is None:
                     self.cross_chat_ambiguous_receipts.add(receipt_id)
                 elif receipt_id not in self.cross_chat_ambiguous_receipts:
+                    route = send.sender, send.recipient
+                    unknown_send = min(missing_sends.get(key, float("inf"))
+                                       for key in (route, (send.sender, None), (None, None)))
+                    unknown_receipt = max(missing_receipts.get(key, 0)
+                                          for key in (route, (None, send.recipient), (None, None)))
+                    if (retention_gap or send.sender not in roots or send.recipient not in roots
+                            or unknown_send <= receipt.at_ms + CROSS_CHAT_CLOCK_MARGIN_MS
+                            or unknown_receipt >= send.at_ms - CROSS_CHAT_CLOCK_MARGIN_MS):
+                        continue
                     paired[receipt_id] = send
                     pair_receipts[False, send.id] = receipt
             for item in receipts + sends:
@@ -1138,32 +1435,50 @@ class Snapshot:
                 })
         self.cross_chat_pair_receipts = pair_receipts
         messages.sort(key=lambda item: (item["receivedAt"] or item["sentAt"], item["id"]))
-        return messages[-CROSS_CHAT_LIMIT:]
+        missing = bool(missing_sends or missing_receipts or retention_gap)
+        return messages[-CROSS_CHAT_LIMIT:], evidence_level(True, missing)
 
-    def assigned_turns(self, raw, parent, turns):
+    def assigned_turns(self, state, history, raw, parent, turns, indexed_turns):
         try:
-            with reader(self.folder / "state_5.sqlite") as state:
-                row = state.execute(PARENT_ASSIGNMENT_SQL, (raw, parent)).fetchone()
-                if row is None or not row["agent_path"]:
-                    return set()
-                grandparent = row["grandparent"]
-                author = row["author"] or ("/root" if grandparent is None else None)
-                if not author or author == row["agent_path"]:
-                    return set()
-                if grandparent is not None:
-                    # Agent paths can be reused within a family. Skip ambiguous senders.
-                    family = state.execute(MESSAGE_FAMILY_SQL, (grandparent, MESSAGE_FAMILY_LIMIT + 1)).fetchall()
-                    if (len(family) > MESSAGE_FAMILY_LIMIT
-                            or [child["id"] for child in family if child["agent_path"] == author] != [parent]):
-                        return set()
+            row = state.execute(PARENT_ASSIGNMENT_SQL, (raw, parent)).fetchone()
+            if row is None or not row["agent_path"] or not isinstance(row["rollout_path"], str):
+                return set(), "unavailable"
+            grandparent = row["grandparent"]
+            author = row["author"] or ("/root" if grandparent is None else None)
+            if not author or author == row["agent_path"]:
+                return set(), "unavailable"
+            if grandparent is not None:
+                # Agent paths can be reused within a family. Skip ambiguous senders.
+                family = state.execute(MESSAGE_FAMILY_SQL, (grandparent, MESSAGE_FAMILY_LIMIT + 1)).fetchall()
+                if (len(family) > MESSAGE_FAMILY_LIMIT
+                        or [child["id"] for child in family if child["agent_path"] == author] != [parent]):
+                    return set(), "unavailable"
             sessions = local_path(str((self.folder / "sessions").resolve(strict=True)))
-            source = self.rollout_file(sessions, raw, row["rollout_path"])
+            rollout = row["rollout_path"]
+            split = is_split_rollout(rollout)
+            source = self.rollout_file(sessions, raw, rollout, split=split)
             if source is None:
-                return set()
-            with source[0].open("rb") as stream:
-                return {turn["turn_id"] for turn in turns if parent_assignment(stream, turn, author, row["agent_path"])}
-        except (sqlite3.Error, OSError, ValueError, RuntimeError):
-            return set()
+                return set(), "unavailable"
+            path, info = source
+            version = sleep_file_version(info)
+            checked = {}
+            with path.open("rb") as stream:
+                if sleep_file_version(os.fstat(stream.fileno())) != version:
+                    return set(), "unavailable"
+                base = verify_split(stream, history, raw, indexed_turns)[0].base_ordinal if split else None
+                for turn in turns:
+                    if base is not None and (type(turn["rollout_ordinal"]) is not int
+                                             or turn["rollout_ordinal"] <= base):
+                        continue
+                    outcome = parent_assignment(stream, turn, author, row["agent_path"])
+                    if outcome is not None:
+                        checked[turn["turn_id"]] = outcome
+                if sleep_file_version(os.fstat(stream.fileno())) != version:
+                    return set(), "unavailable"
+            return {turn for turn, assigned in checked.items() if assigned}, evidence_level(
+                bool(checked), len(checked) < len(turns))
+        except (sqlite3.Error, KeyError, TypeError, OSError, ValueError, OverflowError, RuntimeError):
+            return set(), "unavailable"
 
     def read_turns(self, agent_id):
         with self.lock:
@@ -1185,29 +1500,29 @@ class Snapshot:
             if current is not None:
                 older = turns[1:] if current[0]["turn_id"] == turns[0]["turn_id"] else turns[:RECENT_TURN_LIMIT - 1]
                 visible_turns = [current[0], *older]
+            assigned, evidence = set(), "available"
+            if parent is not None and visible_turns:
+                assigned, evidence = (self.assigned_turns(state, history, raw, parent, visible_turns, turns)
+                                      if has_turn_source(turns[0]) else (set(), "unavailable"))
             result = []
             for index, turn in enumerate(visible_turns):
                 if index == 0:
-                    _, status, _, wake = current
+                    _, status, _, wake, _ = current
                 else:
                     status, _, wake = turn_activity(history, raw, turn, archived, now, query, current=False)
                 detail = {
                     "id": self.alias("turn", turn["turn_id"]),
                     "status": status,
                     "startedAt": iso(turn["started_at"]), "completedAt": iso(turn["completed_at"]),
-                    "fromParent": False,
+                    "fromParent": turn["turn_id"] in assigned,
                 }
                 if wake:
                     detail["sleepWakeAt"] = wake
                 result.append(detail)
-        if turns and parent is not None and "rollout_byte_offset" in turns[0].keys():
-            assigned = self.assigned_turns(raw, parent, turns)
-            for turn, detail in zip(visible_turns, result):
-                detail["fromParent"] = turn["turn_id"] in assigned
         with self.lock:
             if self.turn_nodes.get(agent_id) != node:
                 return None
-        return {"agentId": agent_id, "turns": result}
+        return {"agentId": agent_id, "turns": result, "evidence": {"parentAssignments": evidence}}
 
     def collect(self, state, history, now, turn_nodes=None):
         query = activity_query(history)
@@ -1270,12 +1585,12 @@ class Snapshot:
                 if archived is None and turn and turn["status"] == "inProgress":
                     flag = state.execute("SELECT archived FROM threads WHERE id = ?", (raw,)).fetchone()
                     archived = flag is None or flag[0]
-                turn, status, stamp, _ = self.current_turn(state, history, raw, turn, archived, now, query)
-                activities[raw] = turn, status, stamp
+                turn, status, stamp, _, checked = self.current_turn(state, history, raw, turn, archived, now, query)
+                activities[raw] = turn, status, stamp, checked
             return activities[raw]
 
         def member_priority(raw):
-            _, status, stamp = activity(raw)
+            _, status, stamp, _ = activity(raw)
             return status == "running", stamp, recent.get(raw, 0)
 
         tree = {}
@@ -1298,6 +1613,8 @@ class Snapshot:
 
         chats = []
         message_nodes = {}
+        activity_checked = query is not None
+        activity_missing = query != SLEEP_ACTIVITY_SQL
         for root, members in tree.items():
             # Prioritize paths to recently active descendants, then fill out
             # all other branches breadth first within the per-chat bound.
@@ -1335,7 +1652,9 @@ class Snapshot:
                     chat_project = project(row)
                 else:
                     name = label(row["agent_nickname"]) or "Agent " + node_id[:5]
-                turn, status, stamp = activity(raw, row["archived"])
+                turn, status, stamp, checked = activity(raw, row["archived"])
+                activity_checked |= checked is True
+                activity_missing |= checked is False
                 latest_ms = max(latest_ms, stamp)
                 if status == "running":
                     running_ms = max(running_ms, stamp)
@@ -1375,10 +1694,13 @@ class Snapshot:
         if clipped:
             scope += " Some chats or branches are outside this snapshot."
         roots = {raw for raw, (_, parent, _) in message_nodes.items() if parent is None}
+        messages, message_evidence = self.collect_messages(state, history, message_nodes, now)
+        cross_chat_messages, cross_chat_evidence = self.collect_cross_chat_messages(history, roots, now)
         return {"observedAt": iso(now, "milliseconds"), "chats": chats, "scope": scope,
                 "messageSession": self.alias("session", "messages"),
-                "messages": self.collect_messages(state, message_nodes, now),
-                "crossChatMessages": self.collect_cross_chat_messages(history, roots, now)}
+                "messages": messages, "crossChatMessages": cross_chat_messages,
+                "evidence": {"activity": evidence_level(activity_checked, activity_missing),
+                             "messages": message_evidence, "crossChatMessages": cross_chat_evidence}}
 
 
 class Server(ThreadingHTTPServer):
