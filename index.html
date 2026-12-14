@@ -166,6 +166,50 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-connection[data-state="connected"] { color: var(--mint); border-color: #477f79; }
 .live-connection[data-state="demo"] { color: var(--gold); border-color: #876b56; }
 .live-connection:is([data-state="stale"], [data-state="disconnected"]) { color: var(--gold); border-color: #876b56; }
+.live-header-status { display: flex; align-items: flex-start; gap: 8px; max-width: 100%; }
+.live-header-status .live-connection { flex: 0 0 auto; }
+.live-coverage { min-width: 0; }
+.live-coverage[open] { width: min(17rem, calc(100vw - 8rem)); }
+.live-header:has(.live-coverage[open]) { align-items: flex-start; }
+.live-coverage summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #705a43;
+  border-radius: 8px;
+  color: var(--gold);
+  background: #17171c;
+  font-size: .85rem;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.live-coverage summary::-webkit-details-marker { display: none; }
+.live-coverage summary::before {
+  content: '';
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.live-coverage summary:hover, .live-coverage[open] summary { background: #302019; }
+.live-coverage summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.live-coverage-notes {
+  margin: 6px 0 0;
+  padding: 8px 10px 8px 26px;
+  border: 1px solid #705a43;
+  border-radius: 8px;
+  background: #211915;
+  color: #ffe4c9;
+  font-size: .84rem;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+.live-coverage-notes li + li { margin-top: 4px; }
 .live-main .live-notice {
   background: #302019;
   color: #ffe4c9;
@@ -650,10 +694,16 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
         <h2 id="wall-title">Demo chat wall</h2>
         <p id="live-receipt" class="live-receipt">Synthetic chats and messages</p>
       </div>
-      <p class="live-connection" id="live-connection" role="status" data-state="demo">Offline demo</p>
+      <div class="live-header-status">
+        <p class="live-connection" id="live-connection" role="status" data-state="demo" tabindex="-1">Offline demo</p>
+        <details class="live-coverage" id="live-coverage" hidden>
+          <summary id="live-coverage-summary"><span id="live-coverage-label">Partial coverage</span></summary>
+          <ul class="live-coverage-notes" id="live-evidence-note"></ul>
+        </details>
+      </div>
     </header>
     <p class="live-notice" id="live-notice" hidden></p>
-    <p class="live-notice" id="live-evidence-note" role="status" hidden></p>
+    <p class="sr-only" id="live-evidence-announcement" role="status"></p>
     <section class="timeline" id="demo-timeline" aria-label="Demo timeline">
       <button type="button" class="transport" id="transport">
         <span class="icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="currentColor"><path id="transport-icon" d="M5 2 17 10 5 18Z"/></svg></span>
@@ -1102,15 +1152,38 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     return '';
   }
 
+  function coverageLabel(evidence) {
+    if (evidence.includes('unavailable')) {
+      return evidence.every(status => status === 'unavailable') ? 'Coverage unavailable' : 'Some coverage unavailable';
+    }
+    if (evidence.includes('unreported')) {
+      return evidence.every(status => status === 'unreported') ? 'Coverage unreported' : 'Some coverage unreported';
+    }
+    return 'Partial coverage';
+  }
+
   function renderLiveEvidence() {
-    const message = live && lastObservation ? [
+    const notes = live && lastObservation ? [
       evidenceNote(liveEvidence.activity, 'Turn activity'),
       evidenceNote(liveEvidence.messages, 'Agent message'),
       evidenceNote(liveEvidence.crossChatMessages, 'Cross-chat message'),
-    ].filter(Boolean).join(' ') : '';
-    const note = get('live-evidence-note');
-    if (note.textContent !== message) note.textContent = message;
-    note.hidden = !message;
+    ].filter(Boolean) : [];
+    const coverage = get('live-coverage');
+    const announcement = get('live-evidence-announcement');
+    const message = notes.join(' ');
+    if (announcement.textContent !== message) {
+      get('live-evidence-note').replaceChildren(...notes.map(note => element('li', '', note)));
+      announcement.textContent = message;
+    }
+    if (notes.length) {
+      const label = get('live-coverage-label');
+      const text = coverageLabel(Object.values(liveEvidence));
+      if (label.textContent !== text) label.textContent = text;
+    } else {
+      if (document.activeElement === get('live-coverage-summary')) connection.focus({ preventScroll: true });
+      coverage.open = false;
+    }
+    coverage.hidden = !notes.length;
   }
 
   function continuousEvidence(before, after) {

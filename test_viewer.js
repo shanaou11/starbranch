@@ -248,7 +248,7 @@ test('standalone Demo stays synthetic and uses full root inventory in Inspect', 
   const counts = page.get('live-model-breakdown-list').children.map(item => parseInt(item.textContent, 10));
   assert.equal(counts.reduce((a, b) => a + b, 0), 125);
   assert.equal(page.text('live-cross-chat-note'), 'No cross-chat messages observed.');
-  assert.equal(page.get('live-evidence-note').hidden, true);
+  assert.equal(page.get('live-coverage').hidden, true);
 
   page.get('live-chat-list').children.find(chat => chat.textContent.includes('Release review')).click();
   page.get('live-branches').querySelectorAll('.live-agent').find(agent => agent.dataset.agentId === 'terra-01').click();
@@ -266,6 +266,8 @@ test('Live updates evidence independently of identical rows and distinguishes a 
   const page = viewer();
   liveReply(page, { evidence: { activity: 'unavailable', messages: 'partial', crossChatMessages: 'unavailable' } });
   await page.advance();
+  assert.equal(page.get('live-coverage').hidden, false);
+  assert.equal(page.text('live-coverage-label'), 'Some coverage unavailable');
   assert.match(page.text('live-evidence-note'), /Turn activity evidence is unavailable/);
   assert.match(page.text('live-evidence-note'), /Agent message evidence is partial/);
   assert.match(page.text('live-focus-summary'), /1 agent running in snapshot/);
@@ -282,7 +284,8 @@ test('Live updates evidence independently of identical rows and distinguishes a 
   liveReply(page);
   turnsReply(page, 'root', { parentAssignments: 'available' });
   await page.advance(4000);
-  assert.equal(page.get('live-evidence-note').hidden, true);
+  assert.equal(page.get('live-coverage').hidden, true);
+  assert.equal(page.get('live-coverage').open, false);
   assert.equal(page.text('live-turns-note'), '');
   assert.match(page.text('live-turns-list'), /New assignment from parent/);
   assert.equal(page.text('live-cross-chat-note'), 'No cross-chat messages observed.');
@@ -701,4 +704,66 @@ test('a completing branch folded into overflow flashes its actual fold and leave
   assert.equal(classOn(earlier, 'live-settling'), false);
   assert.match(overflow.textContent, /2 more agents/);
   assert.equal(classOn(overflow, 'live-settling'), true);
+});
+
+
+test('coverage disclosure differentiates source gaps and stays open through changing observations', async () => {
+  const page = viewer();
+  const disclosure = page.get('live-coverage');
+  const summary = page.get('live-coverage-summary');
+  assert.equal(disclosure.tagName, 'details');
+  assert.equal(summary.tagName, 'summary');
+  assert.equal(disclosure.hidden, true);
+  const snapshots = [
+    [{ activity: 'partial', messages: 'partial', crossChatMessages: 'partial' }, 'Partial coverage'],
+    [{ activity: 'partial', messages: 'unavailable', crossChatMessages: 'unreported' }, 'Some coverage unavailable'],
+    [{ activity: 'unavailable', messages: 'unavailable', crossChatMessages: 'unavailable' }, 'Coverage unavailable'],
+    [{ activity: 'available', messages: 'partial', crossChatMessages: 'unreported' }, 'Some coverage unreported'],
+    [{}, 'Coverage unreported'],
+  ];
+  for (const [index, [evidence, label]] of snapshots.entries()) {
+    liveReply(page, { evidence });
+    await page.advance(index ? 4000 : 0);
+    assert.equal(disclosure.hidden, false);
+    assert.equal(page.text('live-connection'), 'Connected');
+    assert.equal(page.text('live-coverage-label'), label);
+    if (index === 1) {
+      const items = page.get('live-evidence-note').children.map(item => item.textContent);
+      assert.deepEqual(items, [
+        'Turn activity evidence is partial.',
+        'Agent message evidence is unavailable.',
+        'This collector does not report cross-chat message coverage.',
+      ]);
+      assert.equal(page.text('live-evidence-announcement'), items.join(' '));
+    }
+    if (!index) disclosure.open = true;
+    assert.equal(disclosure.open, true);
+  }
+  summary.focus();
+  liveReply(page, { evidence: healthy });
+  await page.advance(4000);
+  assert.equal(disclosure.hidden, true);
+  assert.equal(disclosure.open, false);
+  assert.equal(page.document.activeElement, page.get('live-connection'));
+  assert.equal(page.text('live-evidence-announcement'), '');
+});
+
+test('coverage keeps the last observation after disconnect and resets on switching to Demo', async () => {
+  const page = viewer();
+  const disclosure = page.get('live-coverage');
+  liveReply(page, { evidence: { ...healthy, messages: 'partial' } });
+  await page.advance();
+  disclosure.open = true;
+  page.reply('/api/live', null);
+  await page.advance(4000);
+  assert.equal(page.text('live-connection'), 'Disconnected');
+  assert.equal(disclosure.hidden, false);
+  assert.equal(disclosure.open, true);
+  assert.equal(page.text('live-coverage-label'), 'Partial coverage');
+  assert.equal(page.text('live-evidence-note'), 'Agent message evidence is partial.');
+  page.get('demo-view').click();
+  assert.equal(page.text('live-connection'), 'Offline demo');
+  assert.equal(disclosure.hidden, true);
+  assert.equal(disclosure.open, false);
+  assert.equal(page.text('live-evidence-note'), '');
 });
