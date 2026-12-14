@@ -172,10 +172,20 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-coverage[open] { width: min(17rem, calc(100vw - 8rem)); }
 .live-header:has(.live-coverage[open]) { align-items: flex-start; }
 .live-coverage summary {
-  display: flex;
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  border-radius: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+.live-coverage summary::-webkit-details-marker { display: none; }
+.live-coverage summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.live-coverage-label { display: flex; flex-wrap: wrap; gap: 5px; }
+.live-coverage-badge {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  width: max-content;
   max-width: 100%;
   padding: 6px 8px;
   border: 1px solid #705a43;
@@ -184,20 +194,19 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   background: #17171c;
   font-size: .85rem;
   font-weight: 650;
-  list-style: none;
-  cursor: pointer;
   overflow-wrap: anywhere;
 }
-.live-coverage summary::-webkit-details-marker { display: none; }
-.live-coverage summary::before {
+.live-coverage-badge::before {
   content: '';
   flex: 0 0 7px;
   height: 7px;
   border-radius: 50%;
   background: currentColor;
 }
-.live-coverage summary:hover, .live-coverage[open] summary { background: #302019; }
-.live-coverage summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.live-coverage-badge[data-coverage-cause="limited"] { color: #f3d977; border-color: #756331; }
+.live-coverage-badge[data-coverage-cause="verification"] { color: #ff9d69; border-color: #8a543b; }
+.live-coverage summary:hover .live-coverage-badge,
+.live-coverage[open] .live-coverage-badge { background: #302019; }
 .live-coverage-notes {
   margin: 6px 0 0;
   padding: 8px 10px 8px 26px;
@@ -697,7 +706,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       <div class="live-header-status">
         <p class="live-connection" id="live-connection" role="status" data-state="demo" tabindex="-1">Offline demo</p>
         <details class="live-coverage" id="live-coverage" hidden>
-          <summary id="live-coverage-summary"><span id="live-coverage-label">Partial coverage</span></summary>
+          <summary id="live-coverage-summary"><span class="live-coverage-label" id="live-coverage-label"></span></summary>
           <ul class="live-coverage-notes" id="live-evidence-note"></ul>
         </details>
       </div>
@@ -1068,6 +1077,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   let turnsFingerprint;
   let messageGraph;
   let liveEvidence = {};
+  let liveEvidenceReasons = {};
   let crossChatMessages = [];
   let crossChatCards = new Map();
   let crossChatBaseline;
@@ -1145,6 +1155,30 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     return Array.isArray(rows) ? evidenceStatus(value) : 'unavailable';
   }
 
+  const liveCoverageSources = [
+    ['activity', 'Turn activity'],
+    ['messages', 'Agent message'],
+    ['crossChatMessages', 'Cross-chat message'],
+  ];
+  const coverageCauses = {
+    limited: { label: 'Limited history', detail: 'The scan reached its usual limit.' },
+    verification: { label: 'Verification issue', detail: 'Some records could not be verified.' },
+  };
+
+  function readCoverageReasons(snapshot) {
+    const result = {};
+    for (const [source] of liveCoverageSources) {
+      const status = liveEvidence[source];
+      const reasons = snapshot.evidenceReasons?.[source];
+      if ((status !== 'partial' && status !== 'unavailable') || snapshot.evidence?.[source] !== status ||
+          (source !== 'activity' && !Array.isArray(snapshot[source])) || !Array.isArray(reasons) ||
+          !reasons.length || reasons.length > 2 || new Set(reasons).size !== reasons.length ||
+          !reasons.every(reason => typeof reason === 'string' && Object.hasOwn(coverageCauses, reason))) continue;
+      result[source] = reasons;
+    }
+    return result;
+  }
+
   function evidenceNote(status, label) {
     if (status === 'partial') return label + ' evidence is partial.';
     if (status === 'unavailable') return label + ' evidence is unavailable.';
@@ -1163,12 +1197,29 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   }
 
   function renderLiveEvidence() {
-    const notes = live && lastObservation ? [
-      evidenceNote(liveEvidence.activity, 'Turn activity'),
-      evidenceNote(liveEvidence.messages, 'Agent message'),
-      evidenceNote(liveEvidence.crossChatMessages, 'Cross-chat message'),
-    ].filter(Boolean) : [];
+    const notes = [];
+    const fallbackStatuses = [];
+    const causes = new Set();
+    if (live && lastObservation) {
+      for (const [source, name] of liveCoverageSources) {
+        const status = liveEvidence[source];
+        const reasons = liveEvidenceReasons[source] ?? [];
+        // An explained partial gap gets a cause badge. Unavailable data stays explicit.
+        fallbackStatuses.push(status === 'partial' && reasons.length ? 'available' : status);
+        const note = evidenceNote(status, name);
+        if (!note) continue;
+        const details = Object.keys(coverageCauses).filter(cause => reasons.includes(cause)).map(cause => {
+          causes.add(cause);
+          const { label, detail } = coverageCauses[cause];
+          return label + '. ' + detail;
+        });
+        notes.push([note, ...details].join(' '));
+      }
+    }
+
     const coverage = get('live-coverage');
+    const summary = get('live-coverage-summary');
+    const label = get('live-coverage-label');
     const announcement = get('live-evidence-announcement');
     const message = notes.join(' ');
     if (announcement.textContent !== message) {
@@ -1176,11 +1227,21 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       announcement.textContent = message;
     }
     if (notes.length) {
-      const label = get('live-coverage-label');
-      const text = coverageLabel(Object.values(liveEvidence));
-      if (label.textContent !== text) label.textContent = text;
+      const badges = Object.entries(coverageCauses).filter(([cause]) => causes.has(cause))
+        .map(([cause, description]) => [cause, description.label]);
+      if (fallbackStatuses.some(status => status !== 'available')) badges.push(['status', coverageLabel(fallbackStatuses)]);
+      const signature = badges.map(([cause, text]) => cause + ':' + text).join('|');
+      if (label.dataset.badges !== signature) {
+        label.dataset.badges = signature;
+        label.replaceChildren(...badges.map(([cause, text]) => {
+          const badge = element('span', 'live-coverage-badge', text);
+          badge.dataset.coverageCause = cause;
+          return badge;
+        }));
+        summary.setAttribute('aria-label', badges.map(([, text]) => text).join(', '));
+      }
     } else {
-      if (document.activeElement === get('live-coverage-summary')) connection.focus({ preventScroll: true });
+      if (document.activeElement === summary) connection.focus({ preventScroll: true });
       coverage.open = false;
     }
     coverage.hidden = !notes.length;
@@ -2745,6 +2806,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       messages: messageEvidence(data.evidence?.messages, data.messages),
       crossChatMessages: messageEvidence(data.evidence?.crossChatMessages, data.crossChatMessages),
     };
+    liveEvidenceReasons = readCoverageReasons(data);
     const messages = takeNewMessages(data.messages, observed,
       animate && continuousEvidence(before.messages, liveEvidence.messages));
     const receipts = takeCrossChatReceipts(data.crossChatMessages, data.chats, observed,
@@ -3019,6 +3081,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     seenMessages.clear();
     seenCrossChatReceipts.clear();
     liveEvidence = {};
+    liveEvidenceReasons = {};
     crossChatMessages = [];
     clearCrossChatLights();
     messageSession = undefined;

@@ -767,3 +767,78 @@ test('coverage keeps the last observation after disconnect and resets on switchi
   assert.equal(disclosure.open, false);
   assert.equal(page.text('live-evidence-note'), '');
 });
+
+
+function coverageBadges(page) {
+  return page.get('live-coverage-label').children.map(node => [node.dataset.coverageCause, node.textContent]);
+}
+
+function sourceCoverageNotes(page) {
+  return page.get('live-evidence-note').children.map(node => node.textContent);
+}
+
+test('classified coverage shows independent causes and explains each affected source behind one disclosure', async () => {
+  const page = viewer();
+  liveReply(page, {
+    evidence: { activity: 'partial', messages: 'partial', crossChatMessages: 'partial' },
+    evidenceReasons: { activity: ['limited'], messages: ['verification'], crossChatMessages: ['verification', 'limited'] },
+  });
+  await page.advance();
+  const summary = page.get('live-coverage-summary');
+  const coverage = page.get('live-coverage');
+  assert.equal(coverage.hidden, false);
+  assert.equal(coverage.open, false);
+  assert.deepEqual(coverageBadges(page), [['limited', 'Limited history'], ['verification', 'Verification issue']]);
+  assert.equal(summary.getAttribute('aria-label'), 'Limited history, Verification issue');
+  const [activity, messages, crossChat] = sourceCoverageNotes(page);
+  assert.match(activity, /^Turn activity evidence is partial\. Limited history\./);
+  assert.doesNotMatch(activity, /Verification issue/);
+  assert.match(messages, /^Agent message evidence is partial\. Verification issue\./);
+  assert.doesNotMatch(messages, /Limited history/);
+  assert.match(crossChat, /^Cross-chat message evidence is partial\. Limited history\..*Verification issue\./);
+  assert.equal(page.text('live-evidence-announcement'), [activity, messages, crossChat].join(' '));
+  coverage.open = true;
+  liveReply(page, { evidence: { ...healthy, activity: 'partial' }, evidenceReasons: { activity: ['limited'] } });
+  await page.advance(4000);
+  assert.equal(coverage.open, true);
+  assert.deepEqual(coverageBadges(page), [['limited', 'Limited history']]);
+  assert.equal(summary.getAttribute('aria-label'), 'Limited history');
+});
+
+test('unknown and unavailable coverage stay explicit alongside supported cause labels', async () => {
+  const page = viewer();
+  liveReply(page, {
+    evidence: { activity: 'partial', messages: 'unavailable', crossChatMessages: 'unreported' },
+    evidenceReasons: { activity: ['limited'], messages: ['verification'], crossChatMessages: ['limited'] },
+  });
+  await page.advance();
+  assert.deepEqual(coverageBadges(page), [
+    ['limited', 'Limited history'], ['verification', 'Verification issue'], ['status', 'Some coverage unavailable'],
+  ]);
+  const [, messages, crossChat] = sourceCoverageNotes(page);
+  assert.match(messages, /^Agent message evidence is unavailable\. Verification issue\./);
+  assert.equal(crossChat, 'This collector does not report cross-chat message coverage.');
+});
+
+test('absent, malformed and inconsistent reasons fall back per source without inferring a cause', async () => {
+  const page = viewer();
+  const partial = { activity: 'partial', messages: 'partial', crossChatMessages: 'partial' };
+  for (const [index, evidenceReasons] of [undefined, null, [], {}, {
+    activity: ['limited', 'unexpected'], messages: ['verification', 'verification'], crossChatMessages: 'limited',
+  }].entries()) {
+    liveReply(page, { evidence: partial, evidenceReasons });
+    await page.advance(index ? 4000 : 0);
+    assert.deepEqual(coverageBadges(page), [['status', 'Partial coverage']]);
+  }
+  liveReply(page, { evidence: partial, messages: null,
+    evidenceReasons: { activity: ['limited'], messages: ['verification'], crossChatMessages: [] } });
+  await page.advance(4000);
+  assert.deepEqual(coverageBadges(page), [['limited', 'Limited history'], ['status', 'Some coverage unavailable']]);
+  assert.deepEqual(sourceCoverageNotes(page).slice(1), [
+    'Agent message evidence is unavailable.', 'Cross-chat message evidence is partial.',
+  ]);
+  liveReply(page, { evidence: healthy, evidenceReasons: { activity: ['verification'], messages: ['limited'] } });
+  await page.advance(4000);
+  assert.equal(page.get('live-coverage').hidden, true);
+  assert.equal(page.text('live-evidence-announcement'), '');
+});

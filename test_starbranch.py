@@ -75,11 +75,20 @@ class CollectorTests(unittest.TestCase):
         self.state = self.database()
         self.history = self.database()
         self.state.executescript("""
-            CREATE TABLE threads (id, agent_path, rollout_path, updated_at_ms, archived);
+            CREATE TABLE threads (
+                id, agent_path, rollout_path, updated_at_ms, archived DEFAULT 0,
+                name, agent_nickname, model, reasoning_effort, cwd, project_id,
+                preview DEFAULT 'fixture', source DEFAULT 'cli', thread_source,
+                attached_thread_parent_id
+            );
             CREATE TABLE thread_spawn_edges (parent_thread_id, child_thread_id);
+            CREATE TABLE projects (id, name);
         """)
-        self.state.executemany("INSERT INTO threads VALUES (?, ?, ?, ?, 0)", [
-            (ROOT, None, None, 0), (CHILD, "/root/sol", str(self.split), (NOW - 1) * 1000),
+        self.state.executemany("""
+            INSERT INTO threads (id, agent_path, rollout_path, updated_at_ms, attached_thread_parent_id)
+            VALUES (?, ?, ?, ?, ?)
+        """, [
+            (ROOT, None, None, 0, None), (CHILD, "/root/sol", str(self.split), (NOW - 1) * 1000, ROOT),
         ])
         self.state.execute("INSERT INTO thread_spawn_edges VALUES (?, ?)", (ROOT, CHILD))
         self.history.executescript("""
@@ -132,9 +141,9 @@ class CollectorTests(unittest.TestCase):
             "type": "item_completed", "thread_id": thread, "turn_id": turn, "item": {"type": "CommandExecution"},
         }, NOW - 1)
 
-    def current_status(self, turn=None):
+    def current_status(self, turn=None, *, reasons=None):
         return self.snapshot.current_turn(self.state, self.history, CHILD, turn or self.current,
-                                          False, NOW, sb.activity_query(self.history))
+                                          False, NOW, sb.activity_query(self.history), reasons=reasons)
 
     @contextmanager
     def reader(self, path):
@@ -154,8 +163,44 @@ class CollectorTests(unittest.TestCase):
         large = record(BASE + 3, "response_item", {"type": "projected_other", "data": "x" * sb.RESUME_SCAN_BYTES},
                        NOW - 2)
         self.write_split(large + self.native_activity(BASE + 4))
-        self.assertEqual(self.current_status()[1:], ("unconfirmed", (NOW - 120) * 1000, None, False))
-        self.assertEqual(self.current_status()[1:], ("running", (NOW - 1) * 1000, None, True))
+        cold_reasons = set()
+        self.assertEqual(self.current_status(reasons=cold_reasons)[1:], ("unconfirmed", (NOW - 120) * 1000, None, False))
+        self.assertEqual(cold_reasons, {"limited"})
+        warm_reasons = set()
+        self.assertEqual(self.current_status(reasons=warm_reasons)[1:], ("running", (NOW - 1) * 1000, None, True))
+        self.assertEqual(warm_reasons, set())
+
+    def test_verified_quiet_turn_has_no_evidence_gap(self):
+        self.write_split(b"")
+        reasons = set()
+        self.assertEqual(self.current_status(reasons=reasons)[1:], ("unconfirmed", (NOW - 120) * 1000, None, True))
+        self.assertEqual(reasons, set())
+
+    def test_split_header_cap_differs_from_a_short_incomplete_header(self):
+        oversized = self.header[:-1] + b" " * sb.RESUME_HEADER_BYTES + b"\n"
+        self.split.write_bytes(oversized + self.start + self.context)
+        turn = dict(self.current, rollout_byte_offset=len(oversized))
+        self.index(turn)
+        visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
+        for _ in range(2):
+            reasons = set()
+            self.assertEqual(self.current_status(turn, reasons=reasons)[1:], ("unconfirmed", (NOW - 120) * 1000,
+                                                                              None, False))
+            self.assertEqual(reasons, {"limited"})
+        message_reasons = set()
+        self.assertEqual(self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=message_reasons),
+                         ([], "unavailable"))
+        self.assertEqual(message_reasons, {"limited"})
+
+        self.split.write_bytes(self.header[:-1])
+        for _ in range(2):
+            reasons = set()
+            self.assertFalse(self.current_status(turn, reasons=reasons)[-1])
+            self.assertEqual(reasons, {"verification"})
+        message_reasons = set()
+        self.assertEqual(self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=message_reasons),
+                         ([], "unavailable"))
+        self.assertEqual(message_reasons, {"verification"})
 
     def test_many_large_continuations_all_make_progress_in_stable_order(self):
         large = record(BASE + 3, "response_item", {"data": "x" * (600 * 1024)}, NOW - 2)
@@ -177,7 +222,11 @@ class CollectorTests(unittest.TestCase):
         }.items():
             with self.subTest(name=name), patch.object(sb, "RESUME_RECORD_BYTES", 1024):
                 self.write_split(suffix)
-                self.assertEqual(self.current_status()[1:], ("unconfirmed", (NOW - 120) * 1000, None, False))
+                for _ in range(2):
+                    reasons = set()
+                    self.assertEqual(self.current_status(reasons=reasons)[1:],
+                                     ("unconfirmed", (NOW - 120) * 1000, None, False))
+                    self.assertEqual(reasons, {"limited"} if name == "over cap" else {"verification"})
 
     def test_oversized_earlier_record_no_longer_blocks_an_independent_index_anchor(self):
         oversized = record(BASE + 1, "response_item", {"data": "x" * 2048}, NOW - 130)
@@ -263,7 +312,10 @@ class CollectorTests(unittest.TestCase):
     def test_unanchored_segment_never_proves_a_delivery(self):
         self.write_split(delivered(BASE + 3))
         visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
-        self.assertEqual(self.snapshot.collect_messages(self.state, self.history, visible, NOW), ([], "unavailable"))
+        reasons = set()
+        result = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
+        self.assertEqual(result, ([], "unavailable"))
+        self.assertEqual(reasons, {"verification"})
         self.index(self.current)
         events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW)
         self.assertEqual((len(events), evidence), (1, "available"))
@@ -273,7 +325,55 @@ class CollectorTests(unittest.TestCase):
         wrong = delivered(BASE + 3).replace(b'"namespace":"collaboration"', b'"namespace":"other"')
         self.write_split(wrong)
         visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
-        self.assertEqual(self.snapshot.collect_messages(self.state, self.history, visible, NOW), ([], "partial"))
+        reasons = set()
+        result = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
+        self.assertEqual(result, ([], "partial"))
+        self.assertEqual(reasons, {"verification"})
+
+    def test_agent_message_cache_keeps_reasons_and_recovers_after_rewrite(self):
+        visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
+        wrong = delivered(1).replace(b"Message Type: MESSAGE", b"Message Type: OTHER")
+        good = delivered(3)
+        self.write_ordinary(wrong + good)
+        with patch.object(sb, "rollout_deliveries", wraps=sb.rollout_deliveries) as parse:
+            for _ in range(2):
+                reasons = set()
+                events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
+                self.assertEqual((len(events), evidence, reasons), (1, "partial", {"verification"}))
+            parse.assert_called_once()
+        self.write_ordinary(good)
+        reasons = set()
+        events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
+        self.assertEqual((len(events), evidence, reasons), (1, "available", set()))
+
+    def test_agent_message_record_exceeding_the_tail_is_a_limit(self):
+        line = record(1, "event_msg", {"type": "irrelevant", "data": "x" * sb.MESSAGE_TAIL_BYTES}, NOW - 1)
+        self.write_ordinary(line)
+        visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
+        for _ in range(2):
+            reasons = set()
+            result = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
+            self.assertEqual(result, ([], "partial"))
+            self.assertEqual(reasons, {"limited"})
+
+    def test_agent_message_marker_cap_is_independent_of_invalid_evidence(self):
+        marker, _, response = delivered(1).partition(b"\n")
+        oversized = marker + b" " * 512 + b"\n"
+        visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
+        for records, expected_reasons, event_count in [
+            (oversized + response, {"limited"}, 0),
+            (oversized.replace(b"false", b"null") + response, {"verification"}, 0),
+            (oversized + response + delivered(4), {"limited", "verification"}, 1),
+        ]:
+            with self.subTest(reasons=expected_reasons):
+                self.write_ordinary(records)
+                for _ in range(2):
+                    reasons = set()
+                    events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW,
+                                                                      reasons=reasons)
+                    self.assertEqual(evidence, "partial")
+                    self.assertEqual(reasons, expected_reasons)
+                    self.assertEqual(len(events), event_count)
 
     def test_gapped_split_and_invalid_only_ordinary_source_are_not_healthy(self):
         self.index(self.previous)
@@ -337,8 +437,11 @@ class CollectorTests(unittest.TestCase):
     def test_partial_native_receipt_prevents_join_only_on_its_route(self):
         text = "synthetic"
         self.index_cross(CHILD, cross_receipt(SEGMENT, ROOT, text, extra="\n"), 2, NOW - 1)
-        self.assertEqual(self.snapshot.collect_cross_chat_messages(self.history, {ROOT, CHILD}, NOW),
-                         ([], "partial"))
+        for observed in (NOW, NOW + 1):
+            reasons = set()
+            self.assertEqual(self.snapshot.collect_cross_chat_messages(self.history, {ROOT, CHILD}, observed,
+                                                                        reasons=reasons), ([], "partial"))
+            self.assertEqual(reasons, {"verification"})
         self.index_cross(ROOT, cross_send("send_fixture", CHILD, text), 1, NOW - 3)
         self.index_cross(ROOT, cross_send("send_unaffected", PRIOR, text), 2, NOW - 3)
         self.index_cross(CHILD, cross_receipt(TURN, ROOT, text), 1, NOW - 2)
@@ -378,8 +481,10 @@ class CollectorTests(unittest.TestCase):
         self.index_cross(CHILD, cross_receipt(TURN, ROOT, "x"), 1, NOW - 2)
         self.index_cross(PRIOR, cross_receipt(SEGMENT, ROOT, "y"), 1, NOW - 2)
         for observed in (NOW, NOW + 31):
-            events, evidence = self.snapshot.collect_cross_chat_messages(self.history, roots, observed)
+            reasons = set()
+            events, evidence = self.snapshot.collect_cross_chat_messages(self.history, roots, observed, reasons=reasons)
             self.assertEqual(evidence, "partial")
+            self.assertEqual(reasons, {"verification"})
             self.assertEqual(len(events), 4)
             self.assertFalse(any(row["sentAt"] and row["receivedAt"] for row in events))
             self.history.execute("DELETE FROM thread_items WHERE item_id = 'conflict'")
@@ -413,18 +518,92 @@ class CollectorTests(unittest.TestCase):
                                  [(ROOT, f"ordinary_{n}", (NOW - 1) * 1000, n, n)
                                   for n in range(3, sb.CROSS_CHAT_PAGE_LIMIT + 2)])
         for snapshot in [self.snapshot, sb.Snapshot(self.snapshot.folder)]:
-            events, evidence = snapshot.collect_cross_chat_messages(self.history, {ROOT, CHILD}, NOW + 1)
+            reasons = set()
+            events, evidence = snapshot.collect_cross_chat_messages(self.history, {ROOT, CHILD}, NOW + 1,
+                                                                    reasons=reasons)
             self.assertEqual(evidence, "partial")
+            self.assertEqual(reasons, {"limited"})
             self.assertEqual([(row["sentAt"] is not None, row["receivedAt"] is not None) for row in events],
                              [(True, False), (False, True)])
 
-    def test_cross_chat_empty_partial_and_missing_schema_are_distinct(self):
+    def test_cross_chat_projection_distinguishes_byte_cap_bad_json_and_absent_data(self):
         self.assertEqual(self.snapshot.collect_cross_chat_messages(self.history, {ROOT}, NOW), ([], "available"))
-        big = "x" * (sb.CROSS_CHAT_ITEM_BYTES + 32)
-        self.history.execute("INSERT INTO thread_items VALUES (?, 'large', ?, 'mcpToolCall', ?, 1, 1, NULL, NULL, NULL)",
-                             (ROOT, (NOW - 1) * 1000, big))
-        self.assertEqual(self.snapshot.collect_cross_chat_messages(self.history, {ROOT}, NOW), ([], "partial"))
-        self.assertEqual(self.snapshot.collect_cross_chat_messages(self.database(), {ROOT}, NOW), ([], "unavailable"))
+        large_send = compact(cross_send("large", CHILD, "x" * sb.CROSS_CHAT_ITEM_BYTES))
+        for ordinal, (payload, expected_reasons) in enumerate([
+            (large_send, {"limited"}),
+            ('{"server":"codex_app","tool":', {"verification"}),
+            (None, set()),
+        ], 1):
+            self.history.execute("DELETE FROM thread_items")
+            self.history.execute("""
+                INSERT INTO thread_items VALUES (?, 'fixture', ?, 'mcpToolCall', ?, ?, ?, NULL, NULL, NULL)
+            """, (ROOT, (NOW - 1) * 1000, payload, ordinal, ordinal))
+            for observed in (NOW, NOW + 1):
+                reasons = set()
+                self.assertEqual(self.snapshot.collect_cross_chat_messages(self.history, {ROOT}, observed,
+                                                                            reasons=reasons), ([], "partial"))
+                self.assertEqual(reasons, expected_reasons)
+        reasons = set()
+        self.assertEqual(self.snapshot.collect_cross_chat_messages(self.database(), {ROOT}, NOW, reasons=reasons),
+                         ([], "unavailable"))
+        self.assertEqual(reasons, set())
+
+    def test_cross_chat_retention_limit_is_reported_until_it_ages_out(self):
+        for ordinal in range(1, 4):
+            send = cross_send(f"send_{ordinal}", CHILD, "synthetic")
+            self.index_cross(ROOT, send, ordinal, NOW - 4 + ordinal)
+        with patch.object(sb, "CROSS_CHAT_RETAIN_LIMIT", 2):
+            for observed in (NOW, NOW + 1):
+                reasons = set()
+                self.assertEqual(self.snapshot.collect_cross_chat_messages(self.history, {ROOT}, observed,
+                                                                            reasons=reasons), ([], "partial"))
+                self.assertEqual(reasons, {"limited"})
+            later = NOW + (sb.CROSS_CHAT_WINDOW_MS + sb.CROSS_CHAT_PAIR_MS) // 1000 + 1
+            reasons = set()
+            self.assertEqual(self.snapshot.collect_cross_chat_messages(self.history, {ROOT}, later,
+                                                                        reasons=reasons), ([], "available"))
+            self.assertEqual(reasons, set())
+
+    def test_snapshot_reasons_distinguish_wall_gaps_and_clear_on_recovery(self):
+        self.index(self.current)
+        large = record(BASE + 3, "response_item", {"data": "x" * sb.RESUME_SCAN_BYTES}, NOW - 3)
+        self.write_split(large + delivered(BASE + 4) + self.native_activity(BASE + 6))
+        for ordinal in range(1, 4):
+            receipt = cross_receipt(SEGMENT, CHILD, "synthetic", extra="\n")
+            self.index_cross(ROOT, receipt, ordinal, NOW - 1)
+        with patch.object(sb, "CROSS_CHAT_PAGE_LIMIT", 2):
+            first = self.snapshot.collect(self.state, self.history, NOW)
+            self.assertEqual(first["evidence"], {
+                "activity": "partial", "messages": "unavailable", "crossChatMessages": "partial",
+            })
+            self.assertEqual(first["evidenceReasons"], {
+                "activity": ["limited"], "messages": ["limited"], "crossChatMessages": ["limited", "verification"],
+            })
+            self.assertNotIn("Synthetic private body", compact(first))
+            self.history.execute("DELETE FROM thread_items")
+            recovered = self.snapshot.collect(self.state, self.history, NOW + 1)
+            self.assertEqual(recovered["evidence"], dict.fromkeys(first["evidence"], "available"))
+            self.assertEqual(recovered["evidenceReasons"], dict.fromkeys(first["evidenceReasons"], []))
+            self.assertEqual(len(recovered["messages"]), 1)
+            self.assertNotIn("Synthetic private body", compact(recovered))
+        with patch.object(sb, "NODE_LIMIT", 1):
+            clipped = self.snapshot.collect(self.state, self.history, NOW + 2)
+            self.assertIn("Some chats or branches are outside this snapshot", clipped["scope"])
+            self.assertEqual(clipped["evidenceReasons"], recovered["evidenceReasons"])
+
+    def test_agent_message_tail_does_not_use_a_stale_indexed_resume_anchor(self):
+        self.index(self.current)
+        large = record(BASE + 3, "response_item", {"data": "x" * sb.RESUME_SCAN_BYTES}, NOW - 3)
+        self.write_split(large + delivered(BASE + 4))
+        reasons = set()
+        self.assertFalse(self.current_status(reasons=reasons)[-1])
+        self.assertEqual(reasons, {"limited"})
+        self.history.execute("UPDATE thread_turns SET rollout_byte_offset = rollout_byte_offset + 1")
+        visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
+        reasons = set()
+        self.assertEqual(self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons),
+                         ([], "unavailable"))
+        self.assertEqual(reasons, {"verification"})
 
     def test_slow_snapshot_is_cached_from_completion(self):
         with patch.object(sb, "reader", self.reader), patch.object(self.snapshot, "collect", return_value={}) as collect, \

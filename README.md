@@ -70,7 +70,7 @@ Each snapshot covers up to 13 recent unarchived chats and 64 diagram nodes per c
 
 ## Missing or older data
 
-**No cross-chat messages observed** means the collector checked its available sources and found none for the selected chat within the scan limits. An **evidence is partial** or **evidence is unavailable** notice marks a gap in a particular source. Verified rows and statuses can still appear with partial evidence. Older collectors can provide rows without reporting coverage. Starbranch shows the rows and marks coverage as unreported.
+**No cross-chat messages observed** means the collector checked its available sources and found none for the selected chat within the scan limits. **Limited history** means a scan reached its usual limit. **Verification issue** means the collector could not verify some records. Select the indicator next to the connection status to see which sources are affected. The viewer also reports gaps whose cause is unknown and sources that are unavailable. Verified rows and statuses can still appear with partial evidence. Older collectors can provide rows without reporting coverage. Starbranch shows the rows and marks coverage as unreported.
 
 If the viewer shows **Disconnected**, check that Codex has run under the same account and its state and turn-history databases and active SQLite sidecar files are available. The wall labels the last observation while it retries. Inspect can keep the last observed turns for the selected agent while a refresh is unavailable. The collector can reuse a successful snapshot for two seconds from the end of collection. Opening or reconnecting the wall, or recovering a message feed, establishes a fresh baseline for future lights. The demo works independently of these files.
 
