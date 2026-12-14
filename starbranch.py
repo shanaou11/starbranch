@@ -209,6 +209,8 @@ CROSS_CHAT_RECEIPT_END = "</input>\n</codex_delegation>"
 DELIVERY_MARKER = "inter_agent_communication_metadata"
 MESSAGE_HEADER = "Message Type: MESSAGE\n"
 ASSIGNMENT_HEADER = "Message Type: NEW_TASK\n"
+FINAL_ANSWER_HEADER = "Message Type: FINAL_ANSWER\n"
+IGNORED_FINAL_ANSWER = object()
 ROLLOUT_RECORD_HEADER = re.compile(
     rb'^\{"timestamp":"[^"\\]{1,64}","ordinal":([0-9]{1,16}),"type":"([a-z_]{1,64})"[,}]'
 )
@@ -426,7 +428,7 @@ def pair_cross_chat_items(sends, receipts):
             yield receipt, send
 
 
-def delivery(row, ordinal, header=MESSAGE_HEADER, turn_id=None):
+def delivery(row, ordinal, header=MESSAGE_HEADER, turn_id=None, *, ignore_final_answer=False):
     # Read the typed envelope and its adjacent provenance locally. Keep only
     # the route, timestamp and native event ID, regardless of JSON field order.
     try:
@@ -440,9 +442,14 @@ def delivery(row, ordinal, header=MESSAGE_HEADER, turn_id=None):
         if turn_id is not None and passthrough["turn_id"] != turn_id:
             return None
         content = item["content"]
-        if (not isinstance(content, list) or not content or content[0]["type"] != "input_text"
-                or not content[0]["text"].startswith(header)):
+        if not isinstance(content, list) or not content or content[0]["type"] != "input_text":
             return None
+        text = content[0]["text"]
+        is_final_answer = False
+        if not text.startswith(header):
+            if not ignore_final_answer or not text.startswith(FINAL_ANSWER_HEADER):
+                return None
+            is_final_answer = True
         provenance = passthrough["content_item_metadata"]
         if (not isinstance(provenance, list) or len(provenance) != len(content)
                 or any(part["provenance"] != {"type": "tool", "namespace": "collaboration"} for part in provenance)):
@@ -454,7 +461,11 @@ def delivery(row, ordinal, header=MESSAGE_HEADER, turn_id=None):
         timestamp = row["timestamp"]
         date = datetime.fromisoformat(timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp)
         if date.tzinfo is not None:
-            return event_id, author, recipient, date.timestamp()
+            stamp = date.timestamp()
+            if is_final_answer:
+                # A verified completion is not an ordinary agent-message event.
+                return IGNORED_FINAL_ANSWER
+            return event_id, author, recipient, stamp
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
         return None
 
@@ -493,11 +504,11 @@ def rollout_deliveries(data, truncated, *, reasons=None):
             if row is None:
                 continue
             if ordinal is not None:
-                event = delivery(row, ordinal)
+                event = delivery(row, ordinal, ignore_final_answer=True)
                 if event is None:
                     complete = False
                     verification_failed = True
-                else:
+                elif event is not IGNORED_FINAL_ANSWER:
                     events.append(event)
             ordinal = None
             # A send request or a turn start doesn't establish delivery.

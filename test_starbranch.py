@@ -48,6 +48,13 @@ def delivered(ordinal, *, assignment=False, author="/root", recipient="/root/sol
     return marker + item
 
 
+def delivered_final_answer(ordinal, *, assignment=False):
+    ordinary_header = b"Message Type: NEW_TASK" if assignment else b"Message Type: MESSAGE"
+    return (delivered(ordinal, assignment=assignment)
+            .replace(ordinary_header, b"Message Type: FINAL_ANSWER")
+            .replace(b'"fixture_message"', b'"fixture_final_answer"'))
+
+
 def cross_send(item_id, recipient, text):
     return {
         "id": item_id, "type": "mcpToolCall", "arguments": {"threadId": recipient, "prompt": text},
@@ -291,7 +298,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_verified_split_delivery_and_unindexed_parent_assignment(self):
         self.index(self.previous)
-        self.write_split(delivered(BASE + 3, assignment=True) + delivered(BASE + 5))
+        self.write_split(delivered(BASE + 3, assignment=True) + delivered(BASE + 5) + delivered_final_answer(BASE + 7))
         visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
         events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW)
         self.assertEqual(evidence, "available")
@@ -330,6 +337,61 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(result, ([], "partial"))
         self.assertEqual(reasons, {"verification"})
 
+    def test_verified_final_answer_is_neutral_to_ordinary_message_coverage(self):
+        ordinary = delivered(1)
+        completion = delivered_final_answer(3)
+        ordinary_events, complete = sb.rollout_deliveries(ordinary, False)
+        self.assertTrue(complete)
+        self.assertEqual(len(ordinary_events), 1)
+        cases = [
+            (completion, (), True, set()),
+            (ordinary + completion, ordinary_events, True, set()),
+            (ordinary + completion + delivered(5).replace(b"Message Type: MESSAGE", b"Message Type: OTHER"),
+             ordinary_events, False, {"verification"}),
+        ]
+        for index, (records, events, verified, expected_reasons) in enumerate(cases):
+            with self.subTest(index=index):
+                reasons = set()
+                self.assertEqual(sb.rollout_deliveries(records, False, reasons=reasons), (events, verified))
+                self.assertEqual(reasons, expected_reasons)
+
+    def test_unverified_final_answer_does_not_clear_ordinary_message_coverage(self):
+        ordinary = delivered(1)
+        completion = delivered_final_answer(3)
+        ordinary_events, _ = sb.rollout_deliveries(ordinary, False)
+        for name, invalid in [
+            ("extra suffix in header", completion.replace(b"FINAL_ANSWER", b"FINAL_ANSWER_EXTRA")),
+            ("extra prefix in header", completion.replace(b"Message Type:", b"Quoted Message Type:")),
+            ("punctuation before header newline", completion.replace(b"FINAL_ANSWER\\n", b"FINAL_ANSWER:\\n")),
+            ("non-boolean trigger", completion.replace(b'"trigger_turn":false', b'"trigger_turn":0')),
+            ("ordinal gap", completion.replace(b'"ordinal":4,', b'"ordinal":5,')),
+            ("missing follow-up", completion.splitlines(keepends=True)[0]),
+            ("wrong content type", completion.replace(b'"input_text"', b'"output_text"')),
+            ("wrong namespace", completion.replace(b'"namespace":"collaboration"', b'"namespace":"other"')),
+            ("client authored", completion.replace(b'"client_authored":false', b'"client_authored":true')),
+            ("inherited user record", completion.replace(b'"client_authored":false',
+                                                          b'"client_authored":false,"inherited_user_message":true')),
+            ("invalid event ID", completion.replace(b'"fixture_final_answer"', b'""')),
+            ("empty route", completion.replace(b'"recipient":"/root/sol"', b'"recipient":""')),
+            ("invalid timestamp", completion.replace(sb.iso(NOW - 2).encode(), b"invalid")),
+        ]:
+            with self.subTest(name=name):
+                self.assertNotEqual(invalid, completion)
+                reasons = set()
+                self.assertEqual(sb.rollout_deliveries(ordinary + invalid, False, reasons=reasons),
+                                 (ordinary_events, False))
+                self.assertEqual(reasons, {"verification"})
+
+    def test_triggering_final_answer_is_not_a_parent_assignment(self):
+        completion = delivered_final_answer(BASE + 3, assignment=True)
+        self.assertEqual(sb.rollout_deliveries(completion, False), ((), True))
+        self.write_split(completion)
+        with self.split.open("rb") as stream:
+            self.assertIsNone(sb.parent_assignment(stream, self.current, "/root", "/root/sol"))
+        self.write_split(delivered(BASE + 3, assignment=True))
+        with self.split.open("rb") as stream:
+            self.assertTrue(sb.parent_assignment(stream, self.current, "/root", "/root/sol"))
+
     def test_agent_message_cache_keeps_reasons_and_recovers_after_rewrite(self):
         visible = {ROOT: (ROOT, None, 0), CHILD: (ROOT, ROOT, (NOW - 1) * 1000)}
         wrong = delivered(1).replace(b"Message Type: MESSAGE", b"Message Type: OTHER")
@@ -341,10 +403,13 @@ class CollectorTests(unittest.TestCase):
                 events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
                 self.assertEqual((len(events), evidence, reasons), (1, "partial", {"verification"}))
             parse.assert_called_once()
-        self.write_ordinary(good)
-        reasons = set()
-        events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
-        self.assertEqual((len(events), evidence, reasons), (1, "available", set()))
+            ordinary_events = events
+            self.write_ordinary(delivered_final_answer(1) + good)
+            for _ in range(2):
+                reasons = set()
+                events, evidence = self.snapshot.collect_messages(self.state, self.history, visible, NOW, reasons=reasons)
+                self.assertEqual((events, evidence, reasons), (ordinary_events, "available", set()))
+            self.assertEqual(parse.call_count, 2)
 
     def test_agent_message_record_exceeding_the_tail_is_a_limit(self):
         line = record(1, "event_msg", {"type": "irrelevant", "data": "x" * sb.MESSAGE_TAIL_BYTES}, NOW - 1)
