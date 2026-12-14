@@ -267,9 +267,9 @@ test('Live updates evidence independently of identical rows and distinguishes a 
   liveReply(page, { evidence: { activity: 'unavailable', messages: 'partial', crossChatMessages: 'unavailable' } });
   await page.advance();
   assert.equal(page.get('live-coverage').hidden, false);
-  assert.equal(page.text('live-coverage-label'), 'Some coverage unavailable');
-  assert.match(page.text('live-evidence-note'), /Turn activity evidence is unavailable/);
-  assert.match(page.text('live-evidence-note'), /Agent message evidence is partial/);
+  assert.equal(page.text('live-coverage-status'), 'Some coverage unavailable');
+  assert.match(page.text('live-coverage-status-panel'), /Turn activity evidence is unavailable/);
+  assert.match(page.text('live-coverage-status-panel'), /Agent message evidence is partial/);
   assert.match(page.text('live-focus-summary'), /1 agent running in snapshot/);
   assert.match(page.text('live-list-count'), /1 running of 2 chats in snapshot/);
 
@@ -285,7 +285,7 @@ test('Live updates evidence independently of identical rows and distinguishes a 
   turnsReply(page, 'root', { parentAssignments: 'available' });
   await page.advance(4000);
   assert.equal(page.get('live-coverage').hidden, true);
-  assert.equal(page.get('live-coverage').open, false);
+  assert.equal(page.get('live-coverage-status-panel').hidden, true);
   assert.equal(page.text('live-turns-note'), '');
   assert.match(page.text('live-turns-list'), /New assignment from parent/);
   assert.equal(page.text('live-cross-chat-note'), 'No cross-chat messages observed.');
@@ -707,13 +707,21 @@ test('a completing branch folded into overflow flashes its actual fold and leave
 });
 
 
-test('coverage disclosure differentiates source gaps and stays open through changing observations', async () => {
+
+const coverageButton = (page, cause) => page.get('live-coverage-' + cause);
+const coveragePanel = (page, cause) => page.get('live-coverage-' + cause + '-panel');
+const isExpanded = (page, cause) => coverageButton(page, cause).getAttribute('aria-expanded') === 'true';
+
+function visibleCoverage(page) {
+  return ['limited', 'verification', 'status'].filter(cause => !coverageButton(page, cause).hidden)
+    .map(cause => [cause, coverageButton(page, cause).textContent]);
+}
+
+test('legacy coverage keeps truthful labels and the open fallback through changing observations', async () => {
   const page = viewer();
-  const disclosure = page.get('live-coverage');
-  const summary = page.get('live-coverage-summary');
-  assert.equal(disclosure.tagName, 'details');
-  assert.equal(summary.tagName, 'summary');
-  assert.equal(disclosure.hidden, true);
+  const coverage = page.get('live-coverage');
+  const fallback = coverageButton(page, 'status');
+  assert.equal(coverage.hidden, true);
   const snapshots = [
     [{ activity: 'partial', messages: 'partial', crossChatMessages: 'partial' }, 'Partial coverage'],
     [{ activity: 'partial', messages: 'unavailable', crossChatMessages: 'unreported' }, 'Some coverage unavailable'],
@@ -724,100 +732,125 @@ test('coverage disclosure differentiates source gaps and stays open through chan
   for (const [index, [evidence, label]] of snapshots.entries()) {
     liveReply(page, { evidence });
     await page.advance(index ? 4000 : 0);
-    assert.equal(disclosure.hidden, false);
+    assert.equal(coverage.hidden, false);
     assert.equal(page.text('live-connection'), 'Connected');
-    assert.equal(page.text('live-coverage-label'), label);
+    assert.deepEqual(visibleCoverage(page), [['status', label]]);
     if (index === 1) {
-      const items = page.get('live-evidence-note').children.map(item => item.textContent);
-      assert.deepEqual(items, [
-        'Turn activity evidence is partial.',
-        'Agent message evidence is unavailable.',
-        'This collector does not report cross-chat message coverage.',
-      ]);
-      assert.equal(page.text('live-evidence-announcement'), items.join(' '));
+      const message = 'Turn activity evidence is partial. Agent message evidence is unavailable. ' +
+        'This collector does not report cross-chat message coverage.';
+      assert.equal(coveragePanel(page, 'status').textContent, message);
+      assert.equal(page.text('live-evidence-announcement'), message);
     }
-    if (!index) disclosure.open = true;
-    assert.equal(disclosure.open, true);
+    if (!index) fallback.click();
+    assert.equal(isExpanded(page, 'status'), true);
   }
-  summary.focus();
+  fallback.focus();
   liveReply(page, { evidence: healthy });
   await page.advance(4000);
-  assert.equal(disclosure.hidden, true);
-  assert.equal(disclosure.open, false);
+  assert.equal(coverage.hidden, true);
+  assert.equal(isExpanded(page, 'status'), false);
   assert.equal(page.document.activeElement, page.get('live-connection'));
   assert.equal(page.text('live-evidence-announcement'), '');
 });
 
-test('coverage keeps the last observation after disconnect and resets on switching to Demo', async () => {
+test('coverage keeps the last panel after disconnect and clears it when switching to Demo', async () => {
   const page = viewer();
-  const disclosure = page.get('live-coverage');
-  liveReply(page, { evidence: { ...healthy, messages: 'partial' } });
+  const coverage = page.get('live-coverage');
+  liveReply(page, { evidence: { ...healthy, messages: 'partial' }, evidenceReasons: { messages: ['verification'] } });
   await page.advance();
-  disclosure.open = true;
+  coverageButton(page, 'verification').click();
   page.reply('/api/live', null);
   await page.advance(4000);
   assert.equal(page.text('live-connection'), 'Disconnected');
-  assert.equal(disclosure.hidden, false);
-  assert.equal(disclosure.open, true);
-  assert.equal(page.text('live-coverage-label'), 'Partial coverage');
-  assert.equal(page.text('live-evidence-note'), 'Agent message evidence is partial.');
+  assert.equal(coverage.hidden, false);
+  assert.equal(isExpanded(page, 'verification'), true);
+  assert.equal(coveragePanel(page, 'verification').textContent, 'Some agent messages couldn’t be verified.');
   page.get('demo-view').click();
   assert.equal(page.text('live-connection'), 'Offline demo');
-  assert.equal(disclosure.hidden, true);
-  assert.equal(disclosure.open, false);
-  assert.equal(page.text('live-evidence-note'), '');
+  assert.equal(coverage.hidden, true);
+  assert.equal(isExpanded(page, 'verification'), false);
+  assert.equal(coveragePanel(page, 'verification').textContent, '');
 });
 
-
-function coverageBadges(page) {
-  return page.get('live-coverage-label').children.map(node => [node.dataset.coverageCause, node.textContent]);
-}
-
-function sourceCoverageNotes(page) {
-  return page.get('live-evidence-note').children.map(node => node.textContent);
-}
-
-test('classified coverage shows independent causes and explains each affected source behind one disclosure', async () => {
+test('coverage buttons show only their own affected sources and keep one panel open', async () => {
   const page = viewer();
-  liveReply(page, {
-    evidence: { activity: 'partial', messages: 'partial', crossChatMessages: 'partial' },
-    evidenceReasons: { activity: ['limited'], messages: ['verification'], crossChatMessages: ['verification', 'limited'] },
-  });
+  const evidence = { activity: 'partial', messages: 'partial', crossChatMessages: 'partial' };
+  const evidenceReasons = { activity: ['limited'], messages: ['verification'], crossChatMessages: ['limited'] };
+  liveReply(page, { evidence, evidenceReasons });
   await page.advance();
-  const summary = page.get('live-coverage-summary');
-  const coverage = page.get('live-coverage');
-  assert.equal(coverage.hidden, false);
-  assert.equal(coverage.open, false);
-  assert.deepEqual(coverageBadges(page), [['limited', 'Limited history'], ['verification', 'Verification issue']]);
-  assert.equal(summary.getAttribute('aria-label'), 'Limited history, Verification issue');
-  const [activity, messages, crossChat] = sourceCoverageNotes(page);
-  assert.match(activity, /^Turn activity evidence is partial\. Limited history\./);
-  assert.doesNotMatch(activity, /Verification issue/);
-  assert.match(messages, /^Agent message evidence is partial\. Verification issue\./);
-  assert.doesNotMatch(messages, /Limited history/);
-  assert.match(crossChat, /^Cross-chat message evidence is partial\. Limited history\..*Verification issue\./);
-  assert.equal(page.text('live-evidence-announcement'), [activity, messages, crossChat].join(' '));
-  coverage.open = true;
+  assert.deepEqual(visibleCoverage(page), [['limited', 'Limited history'], ['verification', 'Verification issue']]);
+  const limited = coverageButton(page, 'limited');
+  const verification = coverageButton(page, 'verification');
+  for (const cause of ['limited', 'verification']) {
+    assert.equal(coverageButton(page, cause).tagName, 'button');
+    assert.match(html, new RegExp('aria-controls="live-coverage-' + cause + '-panel"'));
+    assert.equal(coveragePanel(page, cause).hidden, true);
+  }
+  limited.focus();
+  limited.click();
+  assert.equal(isExpanded(page, 'limited'), true);
+  assert.equal(coveragePanel(page, 'limited').textContent, 'The scan reached its limit for turn activity and cross-chat messages.');
+  assert.equal(coveragePanel(page, 'verification').hidden, true);
+  verification.focus();
+  verification.click();
+  assert.equal(isExpanded(page, 'limited'), false);
+  assert.equal(isExpanded(page, 'verification'), true);
+  assert.equal(coveragePanel(page, 'limited').hidden, true);
+  assert.equal(coveragePanel(page, 'verification').textContent, 'Some agent messages couldn’t be verified.');
+
+  liveReply(page, { evidence, evidenceReasons });
+  await page.advance(4000);
+  assert.equal(coverageButton(page, 'verification'), verification);
+  assert.equal(isExpanded(page, 'verification'), true);
+  assert.equal(page.document.activeElement, verification);
+  liveReply(page, { evidence, evidenceReasons: { ...evidenceReasons, crossChatMessages: ['limited', 'verification'] } });
+  await page.advance(4000);
+  assert.equal(isExpanded(page, 'verification'), true);
+  assert.equal(coveragePanel(page, 'verification').textContent, 'Some agent messages and cross-chat messages couldn’t be verified.');
+  assert.equal(coveragePanel(page, 'limited').textContent, 'The scan reached its limit for turn activity and cross-chat messages.');
+  assert.equal(page.document.activeElement, verification);
+  verification.click();
+  assert.equal(coveragePanel(page, 'verification').hidden, true);
+  assert.equal(isExpanded(page, 'verification'), false);
+});
+
+test('an obsolete cause closes on a poll and focus moves without opening another reason', async () => {
+  const page = viewer();
+  liveReply(page, { evidence: { ...healthy, activity: 'partial', messages: 'partial' },
+    evidenceReasons: { activity: ['limited'], messages: ['verification'] } });
+  await page.advance();
+  coverageButton(page, 'verification').focus();
+  coverageButton(page, 'verification').click();
   liveReply(page, { evidence: { ...healthy, activity: 'partial' }, evidenceReasons: { activity: ['limited'] } });
   await page.advance(4000);
-  assert.equal(coverage.open, true);
-  assert.deepEqual(coverageBadges(page), [['limited', 'Limited history']]);
-  assert.equal(summary.getAttribute('aria-label'), 'Limited history');
+  assert.equal(coverageButton(page, 'verification').hidden, true);
+  assert.equal(coveragePanel(page, 'verification').hidden, true);
+  assert.equal(isExpanded(page, 'limited'), false);
+  assert.equal(coveragePanel(page, 'limited').hidden, true);
+  assert.equal(page.document.activeElement, coverageButton(page, 'limited'));
+  liveReply(page, { evidence: healthy });
+  await page.advance(4000);
+  assert.equal(page.document.activeElement, page.get('live-connection'));
+  assert.equal(page.get('live-coverage').hidden, true);
 });
 
-test('unknown and unavailable coverage stay explicit alongside supported cause labels', async () => {
+test('unknown and unavailable coverage remain distinct from known reasons', async () => {
   const page = viewer();
   liveReply(page, {
     evidence: { activity: 'partial', messages: 'unavailable', crossChatMessages: 'unreported' },
     evidenceReasons: { activity: ['limited'], messages: ['verification'], crossChatMessages: ['limited'] },
   });
   await page.advance();
-  assert.deepEqual(coverageBadges(page), [
+  assert.deepEqual(visibleCoverage(page), [
     ['limited', 'Limited history'], ['verification', 'Verification issue'], ['status', 'Some coverage unavailable'],
   ]);
-  const [, messages, crossChat] = sourceCoverageNotes(page);
-  assert.match(messages, /^Agent message evidence is unavailable\. Verification issue\./);
-  assert.equal(crossChat, 'This collector does not report cross-chat message coverage.');
+  coverageButton(page, 'status').click();
+  assert.equal(coveragePanel(page, 'status').textContent,
+    'Agent message evidence is unavailable. This collector does not report cross-chat message coverage.');
+  coverageButton(page, 'verification').click();
+  assert.equal(coveragePanel(page, 'status').hidden, true);
+  assert.equal(coveragePanel(page, 'verification').textContent, 'Some agent messages couldn’t be verified.');
+  assert.match(page.text('live-evidence-announcement'), /Agent message evidence is unavailable\. Verification issue\./);
 });
 
 test('absent, malformed and inconsistent reasons fall back per source without inferring a cause', async () => {
@@ -828,15 +861,14 @@ test('absent, malformed and inconsistent reasons fall back per source without in
   }].entries()) {
     liveReply(page, { evidence: partial, evidenceReasons });
     await page.advance(index ? 4000 : 0);
-    assert.deepEqual(coverageBadges(page), [['status', 'Partial coverage']]);
+    assert.deepEqual(visibleCoverage(page), [['status', 'Partial coverage']]);
   }
   liveReply(page, { evidence: partial, messages: null,
     evidenceReasons: { activity: ['limited'], messages: ['verification'], crossChatMessages: [] } });
   await page.advance(4000);
-  assert.deepEqual(coverageBadges(page), [['limited', 'Limited history'], ['status', 'Some coverage unavailable']]);
-  assert.deepEqual(sourceCoverageNotes(page).slice(1), [
-    'Agent message evidence is unavailable.', 'Cross-chat message evidence is partial.',
-  ]);
+  assert.deepEqual(visibleCoverage(page), [['limited', 'Limited history'], ['status', 'Some coverage unavailable']]);
+  assert.equal(coveragePanel(page, 'status').textContent,
+    'Agent message evidence is unavailable. Cross-chat message evidence is partial.');
   liveReply(page, { evidence: healthy, evidenceReasons: { activity: ['verification'], messages: ['limited'] } });
   await page.advance(4000);
   assert.equal(page.get('live-coverage').hidden, true);

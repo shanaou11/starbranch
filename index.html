@@ -169,18 +169,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 .live-header-status { display: flex; align-items: flex-start; gap: 8px; max-width: 100%; }
 .live-header-status .live-connection { flex: 0 0 auto; }
 .live-coverage { min-width: 0; }
-.live-coverage[open] { width: min(17rem, calc(100vw - 8rem)); }
-.live-header:has(.live-coverage[open]) { align-items: flex-start; }
-.live-coverage summary {
-  display: block;
-  width: max-content;
-  max-width: 100%;
-  border-radius: 8px;
-  list-style: none;
-  cursor: pointer;
-}
-.live-coverage summary::-webkit-details-marker { display: none; }
-.live-coverage summary:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.live-header:has(.live-coverage:not([hidden])) { align-items: flex-start; }
 .live-coverage-label { display: flex; flex-wrap: wrap; gap: 5px; }
 .live-coverage-badge {
   display: inline-flex;
@@ -205,11 +194,21 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
 }
 .live-coverage-badge[data-coverage-cause="limited"] { color: #f3d977; border-color: #756331; }
 .live-coverage-badge[data-coverage-cause="verification"] { color: #ff9d69; border-color: #8a543b; }
-.live-coverage summary:hover .live-coverage-badge,
-.live-coverage[open] .live-coverage-badge { background: #302019; }
+.live-coverage-badge::after {
+  content: '';
+  flex: 0 0 6px;
+  height: 6px;
+  margin-inline-start: 2px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.live-coverage-badge[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
+.live-coverage-badge:hover, .live-coverage-badge[aria-expanded="true"] { background: #302019; }
 .live-coverage-notes {
+  contain: inline-size;
   margin: 6px 0 0;
-  padding: 8px 10px 8px 26px;
+  padding: 8px 10px;
   border: 1px solid #705a43;
   border-radius: 8px;
   background: #211915;
@@ -218,7 +217,6 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   line-height: 1.38;
   overflow-wrap: anywhere;
 }
-.live-coverage-notes li + li { margin-top: 4px; }
 .live-main .live-notice {
   background: #302019;
   color: #ffe4c9;
@@ -705,10 +703,19 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       </div>
       <div class="live-header-status">
         <p class="live-connection" id="live-connection" role="status" data-state="demo" tabindex="-1">Offline demo</p>
-        <details class="live-coverage" id="live-coverage" hidden>
-          <summary id="live-coverage-summary"><span class="live-coverage-label" id="live-coverage-label"></span></summary>
-          <ul class="live-coverage-notes" id="live-evidence-note"></ul>
-        </details>
+        <div class="live-coverage" id="live-coverage" hidden>
+          <div class="live-coverage-label" role="group" aria-label="Coverage details">
+            <button type="button" class="live-coverage-badge" id="live-coverage-limited" data-coverage-cause="limited"
+              aria-expanded="false" aria-controls="live-coverage-limited-panel" hidden></button>
+            <button type="button" class="live-coverage-badge" id="live-coverage-verification" data-coverage-cause="verification"
+              aria-expanded="false" aria-controls="live-coverage-verification-panel" hidden></button>
+            <button type="button" class="live-coverage-badge" id="live-coverage-status" data-coverage-cause="status"
+              aria-expanded="false" aria-controls="live-coverage-status-panel" hidden></button>
+          </div>
+          <div class="live-coverage-notes" id="live-coverage-limited-panel" aria-labelledby="live-coverage-limited" role="region" hidden></div>
+          <div class="live-coverage-notes" id="live-coverage-verification-panel" aria-labelledby="live-coverage-verification" role="region" hidden></div>
+          <div class="live-coverage-notes" id="live-coverage-status-panel" aria-labelledby="live-coverage-status" role="region" hidden></div>
+        </div>
       </div>
     </header>
     <p class="live-notice" id="live-notice" hidden></p>
@@ -1156,14 +1163,34 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   }
 
   const liveCoverageSources = [
-    ['activity', 'Turn activity'],
-    ['messages', 'Agent message'],
-    ['crossChatMessages', 'Cross-chat message'],
+    ['activity', 'Turn activity', 'turn activity'],
+    ['messages', 'Agent message', 'agent messages'],
+    ['crossChatMessages', 'Cross-chat message', 'cross-chat messages'],
   ];
-  const coverageCauses = {
-    limited: { label: 'Limited history', detail: 'The scan reached its usual limit.' },
-    verification: { label: 'Verification issue', detail: 'Some records could not be verified.' },
-  };
+  const coverageCauses = { limited: 'Limited history', verification: 'Verification issue' };
+  const coverageSourceList = new Intl.ListFormat('en');
+  const coverageControls = ['limited', 'verification', 'status'].map(cause => ({
+    cause,
+    button: get('live-coverage-' + cause),
+    panel: get('live-coverage-' + cause + '-panel'),
+  }));
+  let openCoverage;
+
+  function setOpenCoverage(cause) {
+    openCoverage = cause;
+    for (const control of coverageControls) {
+      const open = control.cause === cause;
+      if (control.button.getAttribute('aria-expanded') !== String(open)) control.button.setAttribute('aria-expanded', open);
+      const hidden = !open;
+      if (control.panel.hidden !== hidden) control.panel.hidden = hidden;
+    }
+  }
+
+  for (const { cause, button } of coverageControls) {
+    button.addEventListener('click', () => {
+      if (!button.hidden) setOpenCoverage(openCoverage === cause ? undefined : cause);
+    });
+  }
 
   function readCoverageReasons(snapshot) {
     const result = {};
@@ -1199,52 +1226,53 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   function renderLiveEvidence() {
     const notes = [];
     const fallbackStatuses = [];
-    const causes = new Set();
+    const fallbackNotes = [];
+    const names = { limited: [], verification: [] };
     if (live && lastObservation) {
-      for (const [source, name] of liveCoverageSources) {
+      for (const [source, name, phrase] of liveCoverageSources) {
         const status = liveEvidence[source];
         const reasons = liveEvidenceReasons[source] ?? [];
-        // An explained partial gap gets a cause badge. Unavailable data stays explicit.
-        fallbackStatuses.push(status === 'partial' && reasons.length ? 'available' : status);
+        // A classified partial gap has a cause button. Unavailable data stays explicit.
+        const fallbackStatus = status === 'partial' && reasons.length ? 'available' : status;
+        fallbackStatuses.push(fallbackStatus);
         const note = evidenceNote(status, name);
         if (!note) continue;
-        const details = Object.keys(coverageCauses).filter(cause => reasons.includes(cause)).map(cause => {
-          causes.add(cause);
-          const { label, detail } = coverageCauses[cause];
-          return label + '. ' + detail;
+        if (fallbackStatus !== 'available') fallbackNotes.push(note);
+        const descriptions = Object.keys(coverageCauses).filter(cause => reasons.includes(cause)).map(cause => {
+          names[cause].push(phrase);
+          return coverageCauses[cause] + '.';
         });
-        notes.push([note, ...details].join(' '));
+        notes.push([note, ...descriptions].join(' '));
       }
     }
 
-    const coverage = get('live-coverage');
-    const summary = get('live-coverage-summary');
-    const label = get('live-coverage-label');
+    const explanations = {
+      limited: names.limited.length ? 'The scan reached its limit for ' + coverageSourceList.format(names.limited) + '.' : '',
+      verification: names.verification.length ? 'Some ' + coverageSourceList.format(names.verification) + ' couldn’t be verified.' : '',
+      status: fallbackNotes.join(' '),
+    };
+    const focused = document.activeElement;
+    for (const { cause, button, panel } of coverageControls) {
+      const explanation = explanations[cause];
+      if (panel.textContent !== explanation) panel.textContent = explanation;
+      const hidden = !explanation;
+      if (button.hidden !== hidden) button.hidden = hidden;
+      if (explanation) {
+        const label = coverageCauses[cause] ?? coverageLabel(fallbackStatuses);
+        if (button.textContent !== label) button.textContent = label;
+      }
+    }
+    const firstVisible = coverageControls.find(({ button }) => !button.hidden);
+    get('live-coverage').hidden = !firstVisible;
+    const expanded = coverageControls.find(({ cause, button }) => cause === openCoverage && !button.hidden);
+    setOpenCoverage(expanded?.cause);
+    if (coverageControls.some(({ button }) => button === focused && button.hidden)) {
+      (firstVisible?.button ?? connection).focus({ preventScroll: true });
+    }
+
     const announcement = get('live-evidence-announcement');
     const message = notes.join(' ');
-    if (announcement.textContent !== message) {
-      get('live-evidence-note').replaceChildren(...notes.map(note => element('li', '', note)));
-      announcement.textContent = message;
-    }
-    if (notes.length) {
-      const badges = Object.entries(coverageCauses).filter(([cause]) => causes.has(cause))
-        .map(([cause, description]) => [cause, description.label]);
-      if (fallbackStatuses.some(status => status !== 'available')) badges.push(['status', coverageLabel(fallbackStatuses)]);
-      const signature = badges.map(([cause, text]) => cause + ':' + text).join('|');
-      if (label.dataset.badges !== signature) {
-        label.dataset.badges = signature;
-        label.replaceChildren(...badges.map(([cause, text]) => {
-          const badge = element('span', 'live-coverage-badge', text);
-          badge.dataset.coverageCause = cause;
-          return badge;
-        }));
-        summary.setAttribute('aria-label', badges.map(([, text]) => text).join(', '));
-      }
-    } else {
-      if (document.activeElement === summary) connection.focus({ preventScroll: true });
-      coverage.open = false;
-    }
-    coverage.hidden = !notes.length;
+    if (announcement.textContent !== message) announcement.textContent = message;
   }
 
   function continuousEvidence(before, after) {
