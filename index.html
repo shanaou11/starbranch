@@ -535,6 +535,85 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   .live-tree .live-tree { padding-left: 5px; }
   .live-tree .live-tree > li::before { left: -6px; width: 5px; }
 }
+/* Live emphasis remains visible with Motion off. */
+[data-live-effects] .live-space-node[data-main-star] .live-star { --glow: 10px; }
+[data-live-effects] .live-space-node[data-main-star] .live-star svg { transform: scale(1.27); }
+[data-live-effects] .live-space-node[data-main-star] .halo { opacity: .24; }
+[data-live-effects] .live-space-link { opacity: .57; stroke-linecap: round; stroke-width: 1.65; }
+[data-live-effects] .live-space-link[data-finished-branch] { opacity: .37; }
+[data-live-effects] .live-space-link.is-running {
+  opacity: .97;
+  stroke: color-mix(in srgb, var(--branch-tone, #66869f) 78%, white);
+  stroke-width: 2.1;
+}
+[data-live-effects] .live-sky-mini[data-inactive-chat] { border-color: #344b62; }
+[data-live-effects] .live-sky-mini[data-inactive-chat] .live-mini-map { opacity: .58; }
+[data-live-effects] .live-sky-mini[data-inactive-chat]:is(:hover, :focus-visible) { border-color: var(--mint); }
+[data-live-effects] .live-sky-mini[data-inactive-chat]:is(:hover, :focus-visible) .live-mini-map { opacity: .9; }
+[data-live-effects] .live-space-node.live-lineage .live-star { --glow: 11px; }
+[data-live-effects] .live-space-link.live-lineage { opacity: .97; stroke-width: 2.3; }
+[data-live-effects] .live-space-node.live-unrelated .live-star { opacity: .37; }
+[data-live-effects] .live-space-node.live-unrelated .live-space-label { opacity: .8; }
+[data-live-effects] .live-space-link.live-unrelated { opacity: .22; }
+[data-live-effects] .live-space-flow.live-unrelated { visibility: hidden; }
+
+.live-birth-trace {
+  fill: none;
+  stroke: color-mix(in srgb, var(--branch-tone, #b9cbdf) 58%, white);
+  stroke-width: 3.1;
+  stroke-linecap: round;
+  stroke-dasharray: var(--branch-length) var(--branch-length);
+  animation: live-draw-branch 500ms linear both, live-birth-fade 690ms ease-out both;
+}
+.live-mini-map .live-birth-trace { stroke-width: 2.8; }
+.live-branch-await { visibility: hidden; }
+@keyframes live-draw-branch { from { stroke-dashoffset: var(--branch-length); } to { stroke-dashoffset: 0; } }
+@keyframes live-birth-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.live-main[data-motion="active"] .live-space-flow.live-branch-hold.is-visible { animation: none; }
+.live-star-birth .live-star svg { animation: live-star-bloom 170ms 510ms cubic-bezier(.2, .65, .25, 1) both; }
+.live-star-birth .live-space-label, .live-star-birth .live-star::before { animation: live-star-appear 170ms 510ms ease-out both; }
+.live-main[data-motion="active"] .live-star-birth.is-visible[data-status="running"] .live-star::after { animation: none; opacity: 0; }
+.live-mini-map .live-star-birth { animation: live-mini-bloom 170ms 510ms ease-out both; }
+@keyframes live-star-bloom {
+  0% { opacity: 0; transform: scale(.34); }
+  54% { opacity: 1; transform: scale(1.19); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes live-star-appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes live-mini-bloom { 0% { opacity: 0; } 45% { opacity: 1; filter: brightness(1.8); } 100% { opacity: 1; } }
+.live-settling .live-star::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  pointer-events: none;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, currentColor 57%, white);
+  box-shadow: 0 0 12px currentColor, inset 0 0 8px currentColor;
+  animation: live-settle 570ms ease-out both;
+}
+.live-settling .nucleus { animation: live-settle-core 570ms ease-out both; }
+.live-space-fold.live-settling { animation: live-settle-fold 570ms ease-out both; }
+.live-mini-map .live-settling { animation: live-settle-core 570ms ease-out both; }
+@keyframes live-settle { 0%, 13% { opacity: .96; transform: scale(.76); } 100% { opacity: 0; transform: scale(1.28); } }
+@keyframes live-settle-core { from { fill: white; filter: drop-shadow(0 0 5px white); } }
+@keyframes live-settle-fold {
+  0%, 13% { border-color: var(--settle-tone, #b9cbdf); box-shadow: 0 0 12px var(--settle-tone, #b9cbdf); color: white; }
+}
+.live-receipt-ripples { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.live-receipt-ripple {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  pointer-events: none;
+  width: 30px;
+  height: 30px;
+  margin: -15px;
+  border: 1.5px solid var(--message-tone, #b9cbdf);
+  border-radius: 50%;
+  box-shadow: 0 0 9px var(--message-tone, #b9cbdf);
+  animation: live-receipt-ring 610ms cubic-bezier(.16, .68, .32, 1) both;
+}
+@keyframes live-receipt-ring { from { opacity: .96; transform: scale(.45); } to { opacity: 0; transform: scale(1.73); } }
 @media (prefers-reduced-motion: reduce), (update: slow) {
   *, *::before, *::after { animation: none !important; }
 }
@@ -878,6 +957,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const messageWindow = 3 * pollInterval;
   const crossChatWindow = 24 * 60 * 60 * 1000;
   const messageDuration = '900ms';
+  const crossChatTravelMs = 1800;
+  const crossChatArrival = .88;
+  const receiptRippleMs = 610;
   const pageSize = 13;
   const timeFormat = new Intl.DateTimeFormat('en-GB', {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Jakarta',
@@ -943,6 +1025,13 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   const seenCrossChatReceipts = new Map();
   let livePreferences;
   let demoPreferences;
+  let liveSnapshotRedraw = false;
+  let lineageHover;
+  let lineageFocus;
+  let liveEffectGeneration = 0;
+  const liveMiniGraphs = new Map();
+  const liveEffectCleanups = new Set();
+  const liveEffectsActive = () => live && !inspecting && !document.hidden && wall.dataset.motion === 'active';
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -1259,6 +1348,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     }
     renderFocusSelection(chat);
     renderInspector(chat);
+    updateLineage();
   }
 
   function renderInspector(chat) {
@@ -1511,7 +1601,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
           if (sub.finished || free === 0) continue;
           free -= 1;
         }
-        const branch = { node: child, active: sub.active, children: [] };
+        const branch = { node: child, active: sub.active, finished: sub.finished, children: [] };
         if (required || (!revealFinished && !revealExtra)) item.children.push(branch);
         else revealed.push(branch);
         shown.add(child.id);
@@ -1604,6 +1694,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const path = svgElement('path', { d, class: className, pathLength: 1 });
     const tone = modelTone(item.node);
     if (tone) path.style.setProperty('--branch-tone', tone);
+    if (live && item.finished) path.dataset.finishedBranch = '';
     return path;
   }
 
@@ -1623,7 +1714,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       ((y1 + y2) / 2 + dx * bend) + ' ' + x2 + ',' + y2;
   }
 
-  function addMessageLight(layer, route, sender, direct) {
+  function addMessageLight(layer, route, sender, direct, onArrival) {
     const light = svgElement('g', { opacity: 0 });
     const tone = modelTone(sender);
     if (tone) light.style.setProperty('--message-tone', tone);
@@ -1639,15 +1730,16 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       travel,
     );
     light.append(fade, dot);
-    fade.addEventListener('endEvent', () => light.remove(), { once: true });
+    fade.addEventListener('endEvent', () => {
+      onArrival?.();
+      light.remove();
+    }, { once: true });
     layer.append(light);
     fade.beginElement();
     travel.beginElement();
   }
 
-  function showMessages(messages) {
-    if (!messages.length || !messageGraph || inspecting || wall.dataset.motion !== 'active') return;
-    const { stage, layer, nodes, width, height } = messageGraph;
+  function visibleGraphStars(stage) {
     const stageRect = stage.getBoundingClientRect();
     const viewport = diagram.getBoundingClientRect();
     const left = Math.max(0, viewport.left);
@@ -1655,20 +1747,117 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const right = Math.min(document.documentElement.clientWidth, viewport.left + diagram.clientWidth);
     const bottom = Math.min(document.documentElement.clientHeight, viewport.top + diagram.clientHeight);
     // Test the star center against both the scrolling diagram and the page viewport.
-    function visible(item) {
+    return item => {
       if (!item) return false;
       const x = stageRect.left + item.x * stageRect.width;
       const y = stageRect.top + item.y * stageRect.height;
       return x >= left && x < right && y >= top && y < bottom;
-    }
+    };
+  }
+
+  function showMessages(messages) {
+    if (!messages.length || !messageGraph || inspecting || wall.dataset.motion !== 'active') return;
+    const { stage, layer, nodes, width, height } = messageGraph;
+    const visible = visibleGraphStars(stage);
     for (const { from, to } of messages) {
       if (layer.childElementCount >= 8) break;
       const source = nodes.get(from);
       const destination = nodes.get(to);
       if (!visible(source) || !visible(destination)) continue;
       const direct = source.parent !== destination && destination.parent !== source;
-      addMessageLight(layer, messageRoute(source, destination, width, height, direct), source.node, direct);
+      const generation = liveEffectGeneration;
+      const onArrival = liveEffectsActive() ? () => {
+        if (!liveEffectsActive() || generation !== liveEffectGeneration || messageGraph?.stage !== stage) return;
+        const receiver = messageGraph.nodes.get(to);
+        if (!visibleGraphStars(stage)(receiver)) return;
+        const { ripple } = receiverRipple(messageGraph.ripples, modelTone(source.node));
+        ripple.dataset.receiverId = to;
+        locationStyle(receiver, ripple);
+      } : undefined;
+      addMessageLight(layer, messageRoute(source, destination, width, height, direct), source.node, direct, onArrival);
     }
+  }
+
+  function receiverRipple(layer, tone) {
+    const ripple = element('span', 'live-receipt-ripple');
+    ripple.setAttribute('aria-hidden', 'true');
+    if (tone) ripple.style.setProperty('--message-tone', tone);
+    function finish() {
+      ripple.remove();
+      liveEffectCleanups.delete(finish);
+    }
+    liveEffectCleanups.add(finish);
+    ripple.addEventListener('animationend', finish, { once: true });
+    layer.append(ripple);
+    return { ripple, finish };
+  }
+
+  function repositionLiveRipples(graph) {
+    if (!graph.ripples.childElementCount) return;
+    const visible = visibleGraphStars(graph.stage);
+    for (const ripple of graph.ripples.children) {
+      const receiver = graph.nodes.get(ripple.dataset.receiverId);
+      const onScreen = visible(receiver);
+      ripple.style.visibility = onScreen ? '' : 'hidden';
+      if (onScreen) locationStyle(receiver, ripple);
+    }
+  }
+
+  function clearLiveEffects() {
+    liveEffectGeneration += 1;
+    for (const finish of liveEffectCleanups) finish();
+  }
+
+  function growLiveBranch(item) {
+    const { path, flow, control, node } = item;
+    const trace = svgElement('path', { d: path.getAttribute('d'), 'aria-hidden': 'true' });
+    path.after(trace);
+    // The temporary line uses real SVG units. The steady branch always stays solid.
+    const length = trace.getTotalLength();
+    if (!Number.isFinite(length) || length <= 0) {
+      trace.remove();
+      return;
+    }
+    const tone = modelTone(node);
+    if (tone) trace.style.setProperty('--branch-tone', tone);
+    trace.style.setProperty('--branch-length', length + 'px');
+    path.classList.add('live-branch-await');
+    control.classList.add('live-star-birth');
+    flow?.classList.add('live-branch-hold');
+    function finish() {
+      path.classList.remove('live-branch-await');
+      trace.remove();
+      control.classList.remove('live-star-birth');
+      flow?.classList.remove('live-branch-hold');
+      liveEffectCleanups.delete(finish);
+      item.endBirth = undefined;
+    }
+    item.endBirth = finish;
+    liveEffectCleanups.add(finish);
+    trace.addEventListener('animationend', event => {
+      if (event.animationName === 'live-draw-branch') path.classList.remove('live-branch-await');
+      if (event.animationName === 'live-birth-fade') finish();
+    });
+    trace.classList.add('live-birth-trace');
+  }
+
+  function flashLiveCompletion(item, tone) {
+    if (item.endSettle) return;
+    const { control } = item;
+    if (tone) control.style.setProperty('--settle-tone', tone);
+    function finish() {
+      control.classList.remove('live-settling');
+      control.removeEventListener('animationend', onEnd);
+      liveEffectCleanups.delete(finish);
+      item.endSettle = undefined;
+    }
+    function onEnd(event) {
+      if (['live-settle', 'live-settle-core', 'live-settle-fold'].includes(event.animationName)) finish();
+    }
+    item.endSettle = finish;
+    liveEffectCleanups.add(finish);
+    control.addEventListener('animationend', onEnd);
+    control.classList.add('live-settling');
   }
 
   function takeNewMessages(messages, observed, animate) {
@@ -1753,14 +1942,40 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       crossChatNotes.append(note);
       crossChatOverlay.hidden = false;
       const start = performance.now();
+      const addRipple = liveEffectsActive();
+      let reached = false;
+      let arrival;
       const outgoing = 'To ' + crossChatName(to);
       const incoming = 'From ' + crossChatName(from);
       function tick(now) {
         if (!group.isConnected) return;
         const source = visibleCrossChatCard(from);
         const target = visibleCrossChatCard(to);
-        const progress = Math.min(1, (now - start) / 1800);
+        const age = now - start;
+        const progress = Math.min(1, age / crossChatTravelMs);
+        if (addRipple && !reached && progress >= crossChatArrival) {
+          reached = true;
+          if (target && liveEffectsActive()) arrival = receiverRipple(crossChatNotes, tone);
+        }
+        const ripple = arrival?.ripple;
+        if (ripple?.isConnected) {
+          const anchor = target && (target.anchor ?? (source ? crossChatAnchor(target, source) :
+            { x: target.x, y: target.top + 13 }));
+          ripple.style.visibility = anchor ? '' : 'hidden';
+          if (anchor) {
+            ripple.style.setProperty('--x', anchor.x + 'px');
+            ripple.style.setProperty('--y', anchor.y + 'px');
+          }
+        }
         if (progress >= 1 || (!source && !target)) {
+          group.style.display = 'none';
+          note.hidden = true;
+          // Keep the existing finite receipt frame sequence only for the visible ring's tail.
+          if (ripple?.isConnected && target && age < crossChatTravelMs * crossChatArrival + receiptRippleMs + 64) {
+            requestAnimationFrame(tick);
+            return;
+          }
+          arrival?.finish();
           group.remove();
           note.remove();
           if (!crossChatLines.childElementCount) crossChatOverlay.hidden = true;
@@ -1779,7 +1994,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
           const cx = (a.x + b.x) / 2 + dy * bend;
           const cy = (a.y + b.y) / 2 - dx * bend;
           path.setAttribute('d', 'M' + a.x + ',' + a.y + ' Q' + cx + ',' + cy + ' ' + b.x + ',' + b.y);
-          const t = Math.min(1, progress / .88);
+          const t = Math.min(1, progress / crossChatArrival);
           const rest = 1 - t;
           const x = rest * rest * a.x + 2 * rest * t * cx + t * t * b.x;
           const y = rest * rest * a.y + 2 * rest * t * cy + t * t * b.y;
@@ -1818,6 +2033,29 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     control.style.setProperty('--y', item.y * 100 + '%');
   }
 
+  function updateLineage() {
+    if (!live || !messageGraph) return;
+    const { chatId, nodes, items } = messageGraph;
+    const pinned = manualChat?.id === chatId ? nodeId : undefined;
+    const origin = nodes.get(lineageHover?.dataset.agentId ?? lineageFocus?.dataset.agentId ?? pinned);
+    const ancestors = new Set();
+    for (let item = origin; item; item = item.parent) ancestors.add(item);
+    for (const item of items) {
+      let related = ancestors.has(item);
+      if (origin && !related) {
+        for (let parent = item.parent; parent; parent = parent.parent) {
+          if (parent !== origin) continue;
+          related = true;
+          break;
+        }
+      }
+      for (const part of [item.control, item.path, item.flow]) {
+        part?.classList.toggle('live-lineage', related);
+        part?.classList.toggle('live-unrelated', Boolean(origin && !related));
+      }
+    }
+  }
+
   function makeGraphNode(item) {
     const node = item.node;
     const control = element('button', 'live-space-node');
@@ -1835,6 +2073,26 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     control.title = spoken.join(' · ');
     control.append(modelStar(node.model), label);
     control.addEventListener('click', () => selectAgent(node.id));
+    if (live) {
+      control.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'touch') return;
+        lineageHover = control;
+        updateLineage();
+      });
+      control.addEventListener('pointerleave', () => {
+        if (lineageHover === control) lineageHover = undefined;
+        updateLineage();
+      });
+      control.addEventListener('focus', () => {
+        if (!control.matches(':focus-visible')) return;
+        lineageFocus = control;
+        updateLineage();
+      });
+      control.addEventListener('blur', () => {
+        if (lineageFocus === control) lineageFocus = undefined;
+        updateLineage();
+      });
+    }
     if (node.status === 'running') visibleMotion.observe(control);
     return control;
   }
@@ -1865,14 +2123,31 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
   }
 
   function renderDiagram(chat, changedFold) {
+    if (live && !liveSnapshotRedraw) {
+      clearLiveEffects();
+      clearCrossChatLights();
+    }
+    const hoverId = lineageHover?.dataset.agentId;
+    lineageHover = undefined;
+    lineageFocus = undefined;
     const sameChat = diagram.dataset.chatId === chat?.id;
     const hovered = document.activeElement;
     const left = sameChat ? diagram.scrollLeft : 0;
     const top = sameChat ? diagram.scrollTop : 0;
     diagram.dataset.chatId = chat?.id ?? '';
+    const reusable = liveSnapshotRedraw && sameChat && chat?.main ? messageGraph : undefined;
     visibleMotion.disconnect();
     messageGraph = undefined;
-    diagram.replaceChildren();
+    if (reusable) {
+      // Keep the motion layers mounted across Live snapshots of the same diagram.
+      for (const item of reusable.items) {
+        item.endBirth?.();
+        item.endSettle?.();
+        item.path?.remove();
+        item.flow?.remove();
+        item.control.remove();
+      }
+    } else diagram.replaceChildren();
     if (!chat?.main) {
       const message = chat ? 'No agents observed for this chat.' : emptyChatMessage();
       diagram.append(element('p', 'live-empty', message));
@@ -1890,33 +2165,44 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const { items, compact, labelWidth, compactLabel } = layout;
     const width = fitEnabled ? Math.max(1, diagram.clientWidth) : layout.width;
     const height = fitEnabled ? Math.max(1, Math.min(layout.height, 525, Math.floor(innerHeight * .64))) : layout.height;
-    const stage = element('div', 'live-space-stage');
+    const stage = reusable?.stage ?? element('div', 'live-space-stage');
     if (fitEnabled) stage.style.setProperty('--fit-target', fitGraph(items, width, height) + 'px');
     stage.style.setProperty('--diagram-width', width + 'px');
     stage.style.setProperty('--compact-width', compact + 'px');
     stage.style.setProperty('--diagram-height', height + 'px');
     stage.style.setProperty('--label-space', labelWidth + 'px');
     stage.style.setProperty('--compact-label', compactLabel + 'px');
-    const lines = svgElement('svg', {
-      viewBox: '0 0 ' + width + ' ' + height, preserveAspectRatio: 'none',
-      class: 'live-space-lines', 'aria-hidden': 'true',
+    const lines = reusable?.lines ?? svgElement('svg', {
+      preserveAspectRatio: 'none', class: 'live-space-lines', 'aria-hidden': 'true',
     });
-    const layer = svgElement('g', { class: 'live-message-lights' });
+    const viewBox = '0 0 ' + width + ' ' + height;
+    if (lines.getAttribute('viewBox') !== viewBox) lines.setAttribute('viewBox', viewBox);
+    const layer = reusable?.layer ?? svgElement('g', { class: 'live-message-lights' });
+    const ripples = live ? reusable?.ripples ?? element('div', 'live-receipt-ripples') : undefined;
     const nodes = new Map();
-    stage.append(drawBackdrop(), lines);
+    if (!reusable) {
+      lines.append(layer);
+      stage.append(drawBackdrop(), lines);
+      if (ripples) stage.append(ripples);
+    }
     let refocus;
     for (const item of items) {
       if (item.parent) {
-        lines.append(makeLink(item, width, height));
+        item.path = makeLink(item, width, height);
+        lines.insertBefore(item.path, layer);
         if (item.active) {
-          const flow = makeLink(item, width, height, true);
-          lines.append(flow);
-          visibleMotion.observe(flow);
+          item.flow = makeLink(item, width, height, true);
+          lines.insertBefore(item.flow, layer);
+          visibleMotion.observe(item.flow);
         }
       }
       if (item.node) nodes.set(item.node.id, item);
       const control = item.node ? makeGraphNode(item) : makeFold(chat, item, opened);
-      if (item.node === chat.main) control.firstElementChild.classList.add('live-cross-chat-anchor');
+      item.control = control;
+      if (item.node === chat.main) {
+        control.firstElementChild.classList.add('live-cross-chat-anchor');
+        if (live) control.dataset.mainStar = '';
+      }
       locationStyle(item, control);
       if ((hovered?.dataset.agentId && hovered.dataset.agentId === control.dataset.agentId) ||
           ((changedFold || hovered?.dataset.fold) && (changedFold || hovered.dataset.fold) === control.dataset.fold)) {
@@ -1924,9 +2210,8 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       }
       stage.append(control);
     }
-    lines.append(layer);
-    messageGraph = { stage, layer, nodes, width, height };
-    diagram.append(stage);
+    messageGraph = { stage, lines, layer, ripples, nodes, items, width, height, chatId: chat.id };
+    if (!reusable) diagram.append(stage);
     diagram.scrollLeft = left;
     diagram.scrollTop = top;
     if (!fitEnabled && !sameChat) {
@@ -1940,6 +2225,12 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       refocus.focus({ preventScroll: true });
       if (changedFold && !fitEnabled) refocus.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    if (live) {
+      const prior = sameChat && hoverId ? nodes.get(hoverId)?.control : undefined;
+      if (prior?.matches(':hover')) lineageHover = prior;
+      updateLineage();
+      repositionLiveRipples(messageGraph);
+    }
     renderFocusSelection(chat);
   }
 
@@ -1947,6 +2238,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const button = element('button', 'live-sky-mini');
     button.type = 'button';
     button.dataset.liveChatId = chat.id;
+    if (live && chat.status !== 'running') button.dataset.inactiveChat = '';
     button.append(drawBackdrop());
     const labels = element('span');
     const details = element('span', 'live-mini-details');
@@ -1960,13 +2252,17 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const { root } = planGraph(chat, 8, null, null, true);
     const { items } = layoutGraph(root);
     for (const item of items) {
-      if (item.parent) map.append(makeLink(item, 220, 86));
+      if (!item.parent) continue;
+      item.path = makeLink(item, 220, 86);
+      map.append(item.path);
     }
+    const nodes = new Map();
     for (const item of items) {
       const x = item.x * 220;
       const y = item.y * 86;
       if (item.fold) {
-        map.append(svgElement('circle', { cx: x, cy: y, r: 2.6, fill: '#93adbd' }));
+        item.control = svgElement('circle', { cx: x, cy: y, r: 2.6, fill: '#93adbd' });
+        map.append(item.control);
         continue;
       }
       const star = svgElement('use', {
@@ -1974,8 +2270,11 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       });
       if (item.node === chat.main) star.classList.add('live-cross-chat-anchor');
       star.style.fill = modelTone(item.node) || '#b9cbdf';
+      item.control = star;
+      if (live) nodes.set(item.node.id, item);
       map.append(star);
     }
+    if (live) liveMiniGraphs.set(chat.id, { items, nodes, stage: map, chatId: chat.id, mini: true });
     button.append(labels, map);
     button.addEventListener('click', () => selectChat(chat, diagram));
     return button;
@@ -2011,6 +2310,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       if (coverage) summary.append(element('small', '', coverage));
     }
     if (unavailable) {
+      if (live) {
+        clearLiveEffects();
+        clearCrossChatLights();
+      }
       visibleMotion.disconnect();
       messageGraph = undefined;
       diagram.dataset.chatId = '';
@@ -2019,6 +2322,13 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     } else {
       renderDiagram(selection);
     }
+    for (const { items } of liveMiniGraphs.values()) {
+      for (const item of items) {
+        item.endBirth?.();
+        item.endSettle?.();
+      }
+    }
+    liveMiniGraphs.clear();
     const sideCount = remaining.length > 2 ? 4 : 2;
     side.replaceChildren(...remaining.slice(0, sideCount).map(previewChat));
     others.replaceChildren(...remaining.slice(sideCount).map(previewChat));
@@ -2190,6 +2500,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     const playing = live ? state === 'connected' : playback === 'playing';
     wall.dataset.motion = allowed && playing && !document.hidden ? 'active' : 'off';
     if (wall.dataset.motion === 'off') {
+      clearLiveEffects();
       messageGraph?.layer.replaceChildren();
       clearCrossChatLights();
     }
@@ -2242,6 +2553,105 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     renderChats();
   }
 
+  function liveGraph(chatId) {
+    return messageGraph?.chatId === chatId ? messageGraph : liveMiniGraphs.get(chatId);
+  }
+
+  function visibleLiveGraph(graph) {
+    if (!graph.mini) return visibleGraphStars(graph.stage);
+    // Mini maps have their own SVG view box and may be partly below the fold.
+    return item => {
+      if (!item) return false;
+      const bounds = item.control.getBoundingClientRect();
+      const x = bounds.left + bounds.width / 2;
+      const y = bounds.top + bounds.height / 2;
+      return bounds.width > 0 && x >= 0 && x < document.documentElement.clientWidth &&
+        y >= 0 && y < document.documentElement.clientHeight;
+    };
+  }
+
+  function takeLiveStarChanges(chats, priorObserved, observed) {
+    const before = new Map(wallChats.map(chat => [chat.id, chat]));
+    const changes = [];
+    function duringInterval(value) {
+      // Turn timestamps are seconds while the snapshot timestamp is milliseconds.
+      return activityTime(value, observed) >= Math.floor(priorObserved / 1000) * 1000;
+    }
+    for (const chat of chats) {
+      const previous = before.get(chat?.id);
+      const priorGraph = liveGraph(chat?.id);
+      if (!previous || !priorGraph || !Array.isArray(chat.nodes)) continue;
+      before.delete(chat.id);
+      const completeGrowth = previous.agentInventory?.total === previous.nodes.size - 1 &&
+        chat.agentInventory?.total === chat.nodes.length - 1 && chat.nodes.length > previous.nodes.size;
+      const current = completeGrowth ? new Map(chat.nodes.map(node => [node?.id, node])) : undefined;
+      const growing = current?.size === chat.nodes.length && [...previous.nodes.keys()].every(id => current.has(id));
+      const parents = growing ? new Set(chat.nodes.map(node => node?.parentId)) : undefined;
+      let visible;
+      function freshForBirth(node) {
+        return node?.turnId && typeof node.turnId === 'string' && duringInterval(node.startedAt) &&
+          ['running', 'sleeping', 'completed'].includes(node.status);
+      }
+      function visibleAncestor(node) {
+        const visited = new Set([node.id]);
+        let id = node.parentId;
+        while (id && !previous.nodes.has(id)) {
+          // New interior branches stay solid. A fresh leaf can grow from that visible chain.
+          const ancestor = current.get(id);
+          if (visited.has(id) || !freshForBirth(ancestor)) return false;
+          visited.add(id);
+          id = ancestor.parentId;
+        }
+        visible ??= visibleLiveGraph(priorGraph);
+        return visible(priorGraph.nodes.get(id));
+      }
+      for (const node of chat.nodes) {
+        if (!node || typeof node.turnId !== 'string' || !node.turnId) continue;
+        const prior = previous.nodes.get(node.id);
+        if (!prior && growing && !parents.has(node.id) && freshForBirth(node) && visibleAncestor(node)) {
+          changes.push({ chat: chat.id, id: node.id, parent: node.parentId });
+        } else if (prior?.turnId === node.turnId && !terminal.has(prior.status) && node.status === 'completed' &&
+                   duringInterval(node.completedAt)) {
+          visible ??= visibleLiveGraph(priorGraph);
+          if (visible(priorGraph.nodes.get(node.id))) changes.push({ chat: chat.id, id: node.id, tone: modelTone(prior) });
+        }
+      }
+    }
+    return changes;
+  }
+
+  function completionFold(chat, graph, id) {
+    let hidden = id;
+    let parent = chat.parents.get(hidden);
+    while (parent && !graph.nodes.has(parent)) {
+      hidden = parent;
+      parent = chat.parents.get(hidden);
+    }
+    const branch = chat.branchInfo.get(hidden);
+    if (!branch) return;
+    const kind = branch.finished ? 'finished' : 'extra';
+    return graph.items.find(item => item.fold?.id === (parent ?? null) && item.fold.kind === kind);
+  }
+
+  function showLiveStarChanges(changes) {
+    if (!liveEffectsActive()) return;
+    for (const { chat, id, parent, tone } of changes) {
+      const graph = liveGraph(chat);
+      if (!graph) continue;
+      const visible = visibleLiveGraph(graph);
+      const item = graph.nodes.get(id);
+      if (parent) {
+        if (item?.path && visible(item) && visible(graph.nodes.get(parent))) growLiveBranch(item);
+      } else if (visible(item)) {
+        flashLiveCompletion(item, tone);
+      } else if (!item) {
+        const owner = wallChats.find(entry => entry.id === chat);
+        const fold = owner && completionFold(owner, graph, id);
+        if (visible(fold)) flashLiveCompletion(fold, tone);
+      }
+    }
+  }
+
   function receiveSnapshot(data) {
     const observed = Date.parse(data?.observedAt);
     if (!Number.isFinite(observed) || observed > Date.now() + 2000 ||
@@ -2250,6 +2660,9 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     if (!sameSession) {
       seenMessages.clear();
       seenCrossChatReceipts.clear();
+      clearLiveEffects();
+      messageGraph?.layer.replaceChildren();
+      clearCrossChatLights();
     }
     messageSession = data.messageSession;
     const animate = state === 'connected' && sameSession;
@@ -2263,12 +2676,24 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       animate && continuousEvidence(before.messages, liveEvidence.messages));
     const receipts = takeCrossChatReceipts(data.crossChatMessages, data.chats, observed,
       animate && continuousEvidence(before.crossChatMessages, liveEvidence.crossChatMessages));
+    const priorObserved = lastObservation;
+    const elapsed = observed - priorObserved;
+    const current = observed + staleAfter > Date.now();
+    const continuous = animate && current && elapsed > 0 && elapsed <= staleAfter &&
+      typeof data.messageSession === 'string' && data.messageSession &&
+      continuousEvidence(before.activity, liveEvidence.activity);
+    const stars = continuous && liveEffectsActive() ? takeLiveStarChanges(data.chats, priorObserved, observed) : [];
     lastObservation = observed;
     renderLiveEvidence();
     get('live-receipt').textContent = 'Observed ' + showTime(observed);
     get('live-scope').textContent = data.scope;
     get('live-scope').hidden = !data.scope;
-    updateChatSnapshot(data.chats, observed);
+    liveSnapshotRedraw = animate && current && elapsed > 0;
+    try {
+      updateChatSnapshot(data.chats, observed);
+    } finally {
+      liveSnapshotRedraw = false;
+    }
     clearTimeout(staleTimer);
     const remaining = observed + staleAfter - Date.now();
     if (remaining <= 0) {
@@ -2276,6 +2701,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       return;
     }
     setState('connected');
+    showLiveStarChanges(stars);
     showMessages(messages);
     showCrossChatReceipts(receipts);
     staleTimer = setTimeout(() => {
@@ -2470,6 +2896,7 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
     get('live-inspect').hidden = !next;
     skyWall.hidden = next;
     if (next) {
+      clearLiveEffects();
       messageGraph?.layer.replaceChildren();
       clearCrossChatLights();
     } else syncRecentTurns();
@@ -2503,7 +2930,10 @@ h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.045em; line-height: 1;
       if (playback === 'playing') pauseReplay();
       if (wallChats.length) demoPreferences = captureViewPreferences();
     }
+    clearLiveEffects();
+    lineageHover = lineageFocus = undefined;
     live = showLive;
+    wall.toggleAttribute('data-live-effects', live);
     // Each source restores preferences only when it has an observation to render.
     lastData = '';
     lastObservation = null;

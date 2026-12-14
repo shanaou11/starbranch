@@ -48,6 +48,8 @@ Keep the terminal open while viewing. Press **Ctrl+C** there to stop the server.
 
 The large diagram follows the most recently active running chat, including work by a descendant. Select a chat or agent to keep that chat in focus. **Follow latest** resumes automatic selection. Use the project filter to narrow the wall or **Inspect** for agent details.
 
+In Live, hover over, focus, or select a star to highlight its ancestors and descendants. With Motion on, a newly observed branch draws in before the child blooms, a confirmed delivery rings at the receiver, and a turn seen completing flashes once. Starbranch only animates new branches when consecutive snapshots and the recorded agent totals support that conclusion. When several new generations appear together, the interior paths show immediately and eligible leaf branches grow from them.
+
 In Live, open **Inspect** and select an agent to see up to five recent turns, newest first. Each row shows the turn’s status and available start and finish times. A second turn on the same agent can continue its earlier work. **New assignment from parent** appears when Starbranch can verify a delivery from that agent’s parent and tie it to the specific turn. A row without that label leaves the trigger unspecified. Parent-assignment evidence can be partial or unavailable even when the turn dates and statuses are available.
 
 ### Messages between chats

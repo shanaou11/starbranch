@@ -8,7 +8,7 @@ const html = readFileSync(join(__dirname, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]+)<\/script>/)[1];
 
 // Execute the standalone page and its event handlers with a minimal DOM and clock.
-function viewer(live = true) {
+function viewer(live = true, reduced = false) {
   let now = Date.parse('2026-01-02T12:00:00Z');
   const timers = new Map();
   const replies = [];
@@ -22,11 +22,28 @@ function viewer(live = true) {
       this.attributes = new Map();
       this.children = [];
       this.dataset = {};
-      this.style = { setProperty() {} };
+      const properties = new Map();
+      this.style = {
+        setProperty: (name, value) => properties.set(name, value),
+        getPropertyValue: name => properties.get(name),
+      };
       this.className = '';
       this.classList = {
-        add: name => this.setAttribute('class', this.className + ' ' + name),
-        toggle() {},
+        add: name => this.classList.toggle(name, true),
+        remove: name => this.classList.toggle(name, false),
+        contains: name => this.className.split(/\s+/).includes(name),
+        toggle: (name, on) => {
+          const names = new Set(this.className.split(/\s+/).filter(Boolean));
+          const already = names.has(name);
+          if (on ?? !already) names.add(name);
+          else names.delete(name);
+          this.setAttribute('class', [...names].join(' '));
+          if (!already && on && name === 'live-birth-trace') {
+            this.endAnimation('live-draw-branch', 500);
+            this.endAnimation('live-birth-fade', 690);
+          }
+          if (!already && on && name === 'live-settling') this.endAnimation('live-settle', 570);
+        },
       };
       this.clientWidth = this.clientHeight = 1000;
     }
@@ -45,11 +62,52 @@ function viewer(live = true) {
       if (key === 'class') this.className = value;
       this.attributes.set(key, String(value));
     }
+    getAttribute(key) { return this.attributes.get(key); }
     hasAttribute(key) { return this.attributes.has(key); }
+    toggleAttribute(key, set) {
+      if (set) this.setAttribute(key, '');
+      else this.removeAttribute(key);
+    }
     removeAttribute(key) { this.attributes.delete(key); }
-    append(...nodes) { this.children.push(...nodes); }
+    append(...nodes) {
+      this.children.push(...nodes);
+      for (const node of nodes) {
+        if (!(node instanceof Node)) continue;
+        node.parentElement = this;
+        if (node.classList.contains('live-receipt-ripple')) node.endAnimation('live-receipt-ring', 610);
+      }
+    }
+    insertBefore(node, reference) {
+      this.children.splice(this.children.indexOf(reference), 0, node);
+      node.parentElement = this;
+    }
+    after(node) {
+      const siblings = this.parentElement.children;
+      siblings.splice(siblings.indexOf(this) + 1, 0, node);
+      node.parentElement = this.parentElement;
+    }
+    get isConnected() { return this.root || Boolean(this.parentElement?.isConnected); }
+    remove() {
+      if (!this.parentElement) return;
+      this.parentElement.children = this.parentElement.children.filter(child => child !== this);
+      this.parentElement = undefined;
+    }
+    matches(selector) { return selector === ':focus-visible'; }
+    getTotalLength() {
+      const coords = this.getAttribute('d').match(/-?[0-9.]+/g).map(Number);
+      return Math.hypot(coords.at(-2) - coords[0], coords.at(-1) - coords[1]);
+    }
+    endAnimation(animationName, duration) {
+      setTimeout(() => {
+        if (this.isConnected) this.dispatchEvent(Object.assign(new Event('animationend'), { animationName }));
+      }, duration);
+    }
     add(node) { this.append(node); }
-    replaceChildren(...nodes) { this.children = nodes; }
+    replaceChildren(...nodes) {
+      for (const node of this.children) if (node instanceof Node) node.parentElement = undefined;
+      this.children = [];
+      this.append(...nodes);
+    }
     querySelectorAll(selector) {
       const matches = [];
       for (const child of this.children) {
@@ -63,8 +121,16 @@ function viewer(live = true) {
     getBoundingClientRect() {
       return { left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000 };
     }
-    focus() { document.activeElement = this; }
-    beginElement() {}
+    focus() {
+      document.activeElement?.dispatchEvent(new Event('blur'));
+      document.activeElement = this;
+      this.dispatchEvent(new Event('focus'));
+    }
+    beginElement() {
+      setTimeout(() => {
+        if (this.isConnected) this.dispatchEvent(new Event('endEvent'));
+      }, parseInt(this.getAttribute('dur'), 10));
+    }
     click() { this.dispatchEvent(new Event('click')); }
   }
 
@@ -79,6 +145,7 @@ function viewer(live = true) {
   const byId = new Map([...html.matchAll(/<(\w+)[^>]*\sid="([^"]+)"[^>]*>/g)]
     .map(([, tag, id]) => [id, new Node(tag)]));
   const get = id => byId.get(id);
+  for (const node of byId.values()) node.root = true;
   const focusCard = new Node('article');
   focusCard.className = 'live-sky-focus';
   focusCard.append(get('live-space-viewport'));
@@ -117,10 +184,12 @@ function viewer(live = true) {
   const context = {
     document, Date: Clock, Option, AbortController, setTimeout, clearTimeout: timer => timers.delete(timer),
     location: live ? { protocol: 'http:', hostname: '127.0.0.1' } : { protocol: 'file:' },
-    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    matchMedia: query => ({ matches: reduced && query.includes('prefers-reduced-motion'), addEventListener() {} }),
     localStorage: { getItem() {}, setItem() {} },
     IntersectionObserver: class { observe() {} disconnect() {} },
-    addEventListener() {}, requestAnimationFrame() {}, performance: { now: () => now },
+    addEventListener() {},
+    requestAnimationFrame: live ? callback => setTimeout(() => callback(now), 16) : () => {},
+    performance: { now: () => now },
     async fetch(path) {
       calls.push(path);
       const reply = replies.shift();
@@ -130,7 +199,7 @@ function viewer(live = true) {
   };
   runInNewContext(script, context);
   return {
-    advance, calls, get,
+    advance, calls, get, document,
     text: id => get(id).textContent,
     timestamp: (ms = 0) => new Date(now + ms).toISOString(),
     reply(path, data) { replies.push({ path, data }); },
@@ -361,4 +430,275 @@ test('first connection failure differs from a successful empty snapshot', async 
   await page.advance(8000);
   assert.equal(page.text('live-connection'), 'Connected');
   assert.equal(page.text('live-space-viewport'), 'No chats observed.');
+});
+
+
+function liveStar(id, parentId = null, fields = {}) {
+  return { id, parentId, label: id, model: parentId ? 'Sol' : 'Astra', status: 'running', turnId: 'turn-' + id, ...fields };
+}
+
+function liveConstellation(id, ...members) {
+  return {
+    id, title: id, project: 'Synthetic Live', status: 'running', nodes: [liveStar(id), ...members],
+    agentInventory: { total: members.length, direct: members.filter(node => node.parentId === id).length, grandchildren: 0,
+      models: members.length ? [['Sol', 'low', members.length]] : [] },
+  };
+}
+
+const diagramNode = (page, id) => page.get('live-space-viewport').querySelectorAll('.live-space-node')
+  .find(node => node.dataset.agentId === id);
+const classOn = (node, name) => node?.classList.contains(name);
+const localRipples = page => page.get('live-space-viewport').querySelectorAll('.live-receipt-ripple');
+const crossRipples = page => page.get('live-cross-chat-notes').querySelectorAll('.live-receipt-ripple');
+
+test('a previously attached visible parent gets one measured branch reveal and a solid handoff', async () => {
+  const page = viewer();
+  const viewport = page.get('live-space-viewport');
+  liveReply(page, { chats: [liveConstellation('lead')] });
+  await page.advance();
+  assert.ok(diagramNode(page, 'lead').dataset.mainStar !== undefined);
+  assert.equal(viewport.querySelector('.live-birth-trace'), undefined);
+
+  const child = liveStar('helper', 'lead', { startedAt: page.timestamp(3200) });
+  liveReply(page, { chats: [liveConstellation('lead', child)] });
+  await page.advance(4000);
+  const trace = viewport.querySelector('.live-birth-trace');
+  const path = viewport.querySelector('.live-space-link');
+  assert.ok(trace);
+  assert.equal(trace.getAttribute('d'), path.getAttribute('d'));
+  assert.equal(trace.getAttribute('pathLength'), undefined);
+  assert.equal(trace.style.getPropertyValue('--branch-length'), trace.getTotalLength() + 'px');
+  assert.equal(classOn(path, 'live-branch-await'), true);
+  assert.equal(classOn(diagramNode(page, 'helper'), 'live-star-birth'), true);
+  await page.advance(500);
+  assert.equal(classOn(path, 'live-branch-await'), false);
+  await page.advance(190);
+  assert.equal(trace.isConnected, false);
+  assert.equal(classOn(diagramNode(page, 'helper'), 'live-star-birth'), false);
+  assert.equal(path.getAttribute('stroke-dasharray'), undefined);
+});
+
+test('mini birth works and an already attached agent does not bloom on a newer turn', async () => {
+  const page = viewer();
+  const lead = liveConstellation('lead');
+  liveReply(page, { chats: [lead, liveConstellation('other')] });
+  await page.advance();
+  diagramNode(page, 'lead').click();
+  const helper = liveStar('helper', 'other', { startedAt: page.timestamp(3300) });
+  liveReply(page, { chats: [lead, liveConstellation('other', helper)] });
+  await page.advance(4000);
+  assert.ok(page.get('live-side-skies').querySelector('.live-birth-trace'));
+  assert.equal(page.get('live-space-viewport').querySelector('.live-birth-trace'), undefined);
+  liveReply(page, { chats: [lead, liveConstellation('other', { ...helper, turnId: 'reuse', startedAt: page.timestamp(3300) })] });
+  await page.advance(4000);
+  assert.equal(page.get('live-side-skies').querySelector('.live-birth-trace'), undefined);
+});
+
+test('new sessions, reconnects, clipped rosters and old work do not produce birth cues', async () => {
+  const page = viewer();
+  const old = liveStar('old', 'lead', { startedAt: page.timestamp(-18000) });
+  liveReply(page, { chats: [liveConstellation('lead', old)] });
+  await page.advance();
+  const trace = () => page.get('live-space-viewport').querySelector('.live-birth-trace');
+  assert.equal(trace(), undefined);
+  const clipped = liveConstellation('lead', old, liveStar('child', 'lead', { startedAt: page.timestamp(3000) }));
+  clipped.agentInventory.total = 90;
+  liveReply(page, { chats: [clipped] });
+  await page.advance(4000);
+  assert.equal(trace(), undefined);
+  liveReply(page, { messageSession: 'different', chats: [liveConstellation('lead', old)] });
+  await page.advance(4000);
+  assert.equal(trace(), undefined);
+  liveReply(page, { messageSession: 'different', chats: [liveConstellation('lead', old, liveStar('old-news', 'lead', {
+    startedAt: page.timestamp(-8000),
+  }))] });
+  await page.advance(4000);
+  assert.equal(trace(), undefined);
+  page.document.hidden = true;
+  page.document.dispatchEvent(new Event('visibilitychange'));
+  page.document.hidden = false;
+  liveReply(page, { messageSession: 'different', chats: [liveConstellation('lead', old, liveStar('old-news', 'lead'),
+    liveStar('reconnect-child', 'lead', { startedAt: page.timestamp() }))] });
+  page.document.dispatchEvent(new Event('visibilitychange'));
+  await page.advance();
+  assert.ok(diagramNode(page, 'reconnect-child'));
+  assert.equal(trace(), undefined);
+});
+
+test('a completed observed turn flashes its fold while an unobserved replacement turn stays quiet', async () => {
+  const page = viewer();
+  const a = liveStar('a', 'lead');
+  const parent = liveStar('parent-b', 'lead');
+  const b = liveStar('b', parent.id);
+  liveReply(page, { chats: [liveConstellation('lead', a, parent, b)] });
+  await page.advance();
+  const done = { ...a, status: 'completed', completedAt: page.timestamp(3150) };
+  const replaced = { ...b, turnId: 'different-b', status: 'completed', completedAt: page.timestamp(3190) };
+  liveReply(page, { chats: [liveConstellation('lead', done, parent, replaced)] });
+  await page.advance(4000);
+  const folds = page.get('live-space-viewport').querySelectorAll('.live-space-fold');
+  assert.equal(folds.length, 2);
+  const [fold] = folds.filter(item => classOn(item, 'live-settling'));
+  assert.equal(folds.filter(item => classOn(item, 'live-settling')).length, 1);
+  assert.equal(fold.dataset.fold, '["lead","finished"]');
+  assert.equal(diagramNode(page, 'a'), undefined);
+  assert.match(fold.textContent, /finished agent/);
+  await page.advance(570);
+  assert.equal(classOn(fold, 'live-settling'), false);
+  liveReply(page, { chats: [liveConstellation('lead', done, parent, replaced)] });
+  await page.advance(3430);
+  assert.equal(classOn(fold, 'live-settling'), false);
+});
+
+test('Live lineage remains available to pointer, keyboard, and selection with reduced motion', async () => {
+  const page = viewer(true, true);
+  const a = liveStar('a', 'lead');
+  const b = liveStar('b', 'lead');
+  const leaf = liveStar('leaf', 'a');
+  liveReply(page, { chats: [liveConstellation('lead', a, b, leaf)] });
+  await page.advance();
+  const root = diagramNode(page, 'lead');
+  const ancestor = diagramNode(page, 'a');
+  const outside = diagramNode(page, 'b');
+  const child = diagramNode(page, 'leaf');
+  assert.equal(page.get('live-motion').disabled, true);
+  assert.equal(page.get('live-main').hasAttribute('data-live-effects'), true);
+  ancestor.dispatchEvent(new Event('pointerenter'));
+  for (const node of [root, ancestor, child]) assert.equal(classOn(node, 'live-lineage'), true);
+  assert.equal(classOn(outside, 'live-unrelated'), true);
+  ancestor.dispatchEvent(new Event('pointerleave'));
+  assert.equal(classOn(outside, 'live-unrelated'), false);
+  ancestor.focus();
+  assert.equal(classOn(outside, 'live-unrelated'), true);
+  page.get('transport').focus();
+  assert.equal(classOn(outside, 'live-unrelated'), false);
+  child.click();
+  assert.equal(classOn(outside, 'live-unrelated'), true);
+  page.get('demo-view').click();
+  assert.equal(page.get('live-main').hasAttribute('data-live-effects'), false);
+});
+
+test('accepted delivery lights ring only at their visible receiver, using the sender color', async () => {
+  const page = viewer();
+  const list = [liveConstellation('lead', liveStar('helper', 'lead')), liveConstellation('recipient')];
+  liveReply(page, { chats: list });
+  await page.advance();
+  const messages = [{ id: 'local', from: 'helper', to: 'lead', at: page.timestamp(3900) }];
+  const crossChatMessages = [
+    { id: 'pending', from: 'recipient', to: 'lead', sentAt: page.timestamp(3600) },
+    { id: 'verified', from: 'lead', to: 'recipient', receivedAt: page.timestamp(3900) },
+  ];
+  liveReply(page, { chats: list, messages, crossChatMessages });
+  await page.advance(4000);
+  assert.equal(localRipples(page).length, 0);
+  assert.equal(crossRipples(page).length, 0);
+  await page.advance(900);
+  const [ring] = localRipples(page);
+  assert.equal(ring.dataset.receiverId, 'lead');
+  assert.equal(ring.style.getPropertyValue('--message-tone'), 'var(--gold)');
+  await page.advance(700);
+  assert.equal(localRipples(page).length, 0);
+  const [receipt] = crossRipples(page);
+  assert.equal(crossRipples(page).length, 1);
+  assert.equal(receipt.style.getPropertyValue('--message-tone'), 'var(--violet)');
+  await page.advance(650);
+  assert.equal(crossRipples(page).length, 0);
+  liveReply(page, { chats: list, messages, crossChatMessages });
+  await page.advance(1750);
+  assert.equal(localRipples(page).length, 0);
+  assert.equal(crossRipples(page).length, 0);
+});
+
+test('motion off and Inspect cancel pending arrival and suppress new cues', async () => {
+  const page = viewer();
+  const child = liveStar('helper', 'lead', { startedAt: page.timestamp(3500) });
+  liveReply(page, { chats: [liveConstellation('lead')] });
+  await page.advance();
+  liveReply(page, { chats: [liveConstellation('lead', child)], messages: [
+    { id: 'one', from: 'helper', to: 'lead', at: page.timestamp(3900) },
+  ] });
+  await page.advance(4000);
+  assert.ok(page.get('live-space-viewport').querySelector('.live-birth-trace'));
+  page.get('live-motion').click();
+  assert.equal(page.get('live-space-viewport').querySelector('.live-birth-trace'), undefined);
+  page.get('live-motion').click();
+  await page.advance(900);
+  assert.equal(localRipples(page).length, 0);
+  page.get('live-inspect-toggle').click();
+  const second = liveStar('second', 'lead', { startedAt: page.timestamp(2800) });
+  liveReply(page, { chats: [liveConstellation('lead', child, second)] });
+  await page.advance(3100);
+  page.get('live-inspect-toggle').click();
+  assert.ok(diagramNode(page, 'second'));
+  assert.equal(page.get('live-space-viewport').querySelector('.live-birth-trace'), undefined);
+});
+
+
+test('Inspect selection and Follow latest update the same lineage as the selected star', async () => {
+  const page = viewer();
+  const a = liveStar('a', 'lead');
+  const b = liveStar('b', 'lead');
+  liveReply(page, { chats: [liveConstellation('lead', a, b), liveConstellation('other', liveStar('leaf', 'other'))] });
+  await page.advance();
+  diagramNode(page, 'a').click();
+  assert.equal(classOn(diagramNode(page, 'b'), 'live-unrelated'), true);
+  page.get('live-inspect-toggle').click();
+  page.get('live-branches').querySelectorAll('.live-agent').find(agent => agent.dataset.agentId === 'b').click();
+  page.get('live-inspect-toggle').click();
+  assert.equal(diagramNode(page, 'b').getAttribute('aria-pressed'), 'true');
+  assert.equal(classOn(diagramNode(page, 'b'), 'live-lineage'), true);
+  assert.equal(classOn(diagramNode(page, 'a'), 'live-unrelated'), true);
+  page.get('live-follow').click();
+  assert.equal(classOn(diagramNode(page, 'a'), 'live-unrelated'), false);
+  assert.equal(classOn(diagramNode(page, 'b'), 'live-lineage'), false);
+
+  page.get('live-side-skies').querySelector('.live-sky-mini').click();
+  assert.equal(diagramNode(page, 'other').getAttribute('aria-pressed'), 'true');
+  assert.equal(classOn(diagramNode(page, 'leaf'), 'live-lineage'), true);
+  diagramNode(page, 'leaf').click();
+  page.get('live-side-skies').querySelector('.live-sky-mini').click();
+  assert.equal(diagramNode(page, 'lead').getAttribute('aria-pressed'), 'true');
+  assert.equal(classOn(diagramNode(page, 'a'), 'live-unrelated'), false);
+});
+
+test('simultaneously observed fresh chains draw only their leaves from already visible solid parents', async () => {
+  const page = viewer();
+  liveReply(page, { chats: [liveConstellation('lead')] });
+  await page.advance();
+  const chain = [
+    liveStar('a', 'lead', { startedAt: page.timestamp(2500) }),
+    liveStar('b', 'a', { startedAt: page.timestamp(3200) }),
+    liveStar('c', 'b', { startedAt: page.timestamp(3600) }),
+  ];
+  liveReply(page, { chats: [liveConstellation('lead', ...chain)] });
+  await page.advance(4000);
+  for (const parent of ['a', 'b']) assert.equal(classOn(diagramNode(page, parent), 'live-star-birth'), false);
+  assert.equal(classOn(diagramNode(page, 'c'), 'live-star-birth'), true);
+  const view = page.get('live-space-viewport');
+  assert.equal(view.querySelectorAll('.live-birth-trace').length, 1);
+  assert.equal(view.querySelectorAll('.live-branch-await').length, 1);
+  await page.advance(690);
+  assert.equal(view.querySelectorAll('.live-branch-await').length, 0);
+});
+
+test('a completing branch folded into overflow flashes its actual fold and leaves finished siblings quiet', async () => {
+  const page = viewer();
+  const active = liveStar('a', 'lead');
+  const pending = liveStar('b', 'a', { status: 'unconfirmed' });
+  const finished = liveStar('unrelated', 'lead', { status: 'completed' });
+  const siblings = Array.from({ length: 11 }, (_, index) => liveStar('active-' + index, 'lead'));
+  liveReply(page, { chats: [liveConstellation('lead', active, pending, finished, ...siblings)] });
+  await page.advance();
+  assert.ok(diagramNode(page, 'a'));
+  const done = { ...active, status: 'completed', completedAt: page.timestamp(3150) };
+  liveReply(page, { chats: [liveConstellation('lead', done, pending, finished, ...siblings)] });
+  await page.advance(4000);
+  const folds = page.get('live-space-viewport').querySelectorAll('.live-space-fold');
+  const earlier = folds.find(fold => fold.dataset.fold === '["lead","finished"]');
+  const overflow = folds.find(fold => fold.dataset.fold === '["lead","extra"]');
+  assert.equal(diagramNode(page, 'a'), undefined);
+  assert.match(earlier.textContent, /1 finished agent/);
+  assert.equal(classOn(earlier, 'live-settling'), false);
+  assert.match(overflow.textContent, /2 more agents/);
+  assert.equal(classOn(overflow, 'live-settling'), true);
 });
